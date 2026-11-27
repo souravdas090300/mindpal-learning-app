@@ -1,28 +1,27 @@
 /**
  * MindPal Service Worker
- * 
+ *
  * Provides offline functionality for the PWA:
- * - Caches static assets (HTML, CSS, JS, images)
- * - Caches API responses
- * - Background sync for offline actions
+ * - Caches public static assets only
+ * - Never caches API responses or account-scoped pages (always network only)
  * - Push notifications support
- * 
+ *
  * Cache Strategy:
- * - Static assets: Cache First
- * - API calls: Network First with cache fallback
+ * - Public static assets: Cache First
+ * - API calls and account pages: Network only
  * - Images: Cache First with network fallback
  */
 
-const CACHE_NAME = 'mindpal-v1';
-const API_CACHE_NAME = 'mindpal-api-v1';
-const STATIC_CACHE_NAME = 'mindpal-static-v1';
+// Bump these whenever the cached asset list or caching rules change so old
+// caches (including ones that held account pages) are removed on activation.
+const CACHE_NAME = 'mindpal-v2';
+const STATIC_CACHE_NAME = 'mindpal-static-v2';
+const CURRENT_CACHES = [CACHE_NAME, STATIC_CACHE_NAME];
 
-// Static assets to cache immediately
+// Public assets to cache immediately. Account-scoped routes are deliberately
+// excluded: they can contain user data and must always come from the network.
 const STATIC_ASSETS = [
   '/',
-  '/dashboard',
-  '/analytics',
-  '/shared',
   '/login',
   '/signup',
   '/offline',
@@ -31,20 +30,52 @@ const STATIC_ASSETS = [
   '/icons/icon-512x512.png',
 ];
 
+// Paths whose responses must never be cached or served from cache.
+const ACCOUNT_ROUTE_PREFIXES = [
+  '/dashboard',
+  '/analytics',
+  '/profile',
+  '/shared',
+  '/study-rooms',
+  '/document',
+];
+
+function isAccountRoute(pathname) {
+  return ACCOUNT_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+function isApiRoute(pathname) {
+  return pathname.startsWith('/api/');
+}
+
+function isNeverCachedUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl, location.href);
+    return isApiRoute(url.pathname) || isAccountRoute(url.pathname);
+  } catch {
+    // Unknown/malformed URLs should not be cached.
+    return true;
+  }
+}
+
 /**
  * Install Event
  * Triggered when the service worker is first installed
  */
 self.addEventListener('install', (event) => {
   console.log('[Service Worker] Installing...');
-  
+
   event.waitUntil(
     caches.open(STATIC_CACHE_NAME).then((cache) => {
-      console.log('[Service Worker] Caching static assets');
-      return cache.addAll(STATIC_ASSETS);
+      console.log('[Service Worker] Caching public static assets');
+      // Cache individually so one missing asset cannot fail the whole install.
+      const assets = STATIC_ASSETS.filter((url) => !isNeverCachedUrl(url));
+      return Promise.allSettled(assets.map((url) => cache.add(url)));
     })
   );
-  
+
   // Force the waiting service worker to become the active service worker
   self.skipWaiting();
 });
@@ -52,28 +83,49 @@ self.addEventListener('install', (event) => {
 /**
  * Activate Event
  * Triggered when the service worker becomes active
- * Clean up old caches
+ * Remove stale caches and any private entries that an older version left behind
  */
 self.addEventListener('activate', (event) => {
   console.log('[Service Worker] Activating...');
-  
+
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
+    (async () => {
+      const cacheNames = await caches.keys();
+
+      // Old cache names: drop them wholesale (their contents may be stale).
+      await Promise.all(
         cacheNames.map((cacheName) => {
-          if (
-            cacheName !== CACHE_NAME &&
-            cacheName !== API_CACHE_NAME &&
-            cacheName !== STATIC_CACHE_NAME
-          ) {
+          if (!CURRENT_CACHES.includes(cacheName)) {
             console.log('[Service Worker] Deleting old cache:', cacheName);
             return caches.delete(cacheName);
           }
+          return undefined;
         })
       );
-    })
+
+      // Same-name caches can still hold private entries added by an older
+      // client, so sweep those as well.
+      await Promise.all(
+        CURRENT_CACHES.map(async (cacheName) => {
+          const cache = await caches.open(cacheName);
+          const requests = await cache.keys();
+          await Promise.all(
+            requests.map(async (request) => {
+              const url = new URL(request.url);
+              if (
+                isNeverCachedUrl(request.url) ||
+                url.origin !== location.origin
+              ) {
+                console.log('[Service Worker] Removing stale cached entry:', request.url);
+                await cache.delete(request);
+              }
+            })
+          );
+        })
+      );
+    })()
   );
-  
+
   // Claim all clients immediately
   return self.clients.claim();
 });
@@ -85,111 +137,57 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  
-  // Skip cross-origin requests
-  if (url.origin !== location.origin && !url.href.includes('localhost:3001')) {
+
+  // Skip cross-origin requests, except the local API origin used in dev.
+  const isLocalApiOrigin =
+    url.origin !== location.origin && url.href.includes('localhost:3001');
+  if (url.origin !== location.origin && !isLocalApiOrigin) {
     return;
   }
-  
-  // Handle API requests
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(handleApiRequest(request));
+
+  // API requests and account-scoped navigations are network-only: never serve
+  // them from cache and never persist their responses.
+  if (isLocalApiOrigin || isNeverCachedUrl(request.url)) {
+    event.respondWith(fetch(request));
     return;
   }
-  
+
   // Handle static assets
   event.respondWith(handleStaticRequest(request));
 });
-
-/**
- * Handle API Requests
- * Strategy: Network First, Cache Fallback
- */
-async function handleApiRequest(request) {
-  const cache = await caches.open(API_CACHE_NAME);
-  
-  try {
-    // Try network first
-    const networkResponse = await fetch(request);
-    
-    // Clone the response before caching
-    if (networkResponse.ok) {
-      cache.put(request, networkResponse.clone());
-    }
-    
-    return networkResponse;
-  } catch (error) {
-    console.log('[Service Worker] Network failed, trying cache:', request.url);
-    
-    // Fallback to cache
-    const cachedResponse = await cache.match(request);
-    
-    if (cachedResponse) {
-      return cachedResponse;
-    }
-    
-    // Return offline page for GET requests
-    if (request.method === 'GET') {
-      return new Response(
-        JSON.stringify({ 
-          error: 'Offline', 
-          message: 'You are currently offline. Some features may be unavailable.' 
-        }),
-        {
-          status: 503,
-          statusText: 'Service Unavailable',
-          headers: { 'Content-Type': 'application/json' }
-        }
-      );
-    }
-    
-    // For POST/PUT/DELETE, queue for background sync
-    if (request.method !== 'GET') {
-      await queueRequest(request);
-      return new Response(
-        JSON.stringify({ 
-          queued: true, 
-          message: 'Request queued for when you are back online' 
-        }),
-        {
-          status: 202,
-          statusText: 'Accepted',
-          headers: { 'Content-Type': 'application/json' }
-        }
-      );
-    }
-    
-    throw error;
-  }
-}
 
 /**
  * Handle Static Asset Requests
  * Strategy: Cache First, Network Fallback
  */
 async function handleStaticRequest(request) {
+  // Defensive: even if called directly, private/API responses must not be cached.
+  if (isNeverCachedUrl(request.url)) {
+    return fetch(request);
+  }
+
   const cache = await caches.open(STATIC_CACHE_NAME);
-  
+
   // Try cache first
   const cachedResponse = await cache.match(request);
-  
+
   if (cachedResponse) {
     return cachedResponse;
   }
-  
+
   try {
     // Fallback to network
     const networkResponse = await fetch(request);
-    
+
     // Cache the response for next time
-    if (networkResponse.ok) {
+    if (networkResponse.ok && !isNeverCachedUrl(request.url)) {
       cache.put(request, networkResponse.clone());
     }
-    
+
     return networkResponse;
   } catch (error) {
     console.log('[Service Worker] Both cache and network failed:', request.url);
-    
+
     // Return offline page for HTML requests
     if (request.headers.get('accept')?.includes('text/html')) {
       const offlineResponse = await cache.match('/offline');
@@ -197,95 +195,8 @@ async function handleStaticRequest(request) {
         return offlineResponse;
       }
     }
-    
+
     throw error;
-  }
-}
-
-/**
- * Queue Request for Background Sync
- * Store failed requests in IndexedDB for later sync
- */
-async function queueRequest(request) {
-  const requestData = {
-    url: request.url,
-    method: request.method,
-    headers: [...request.headers.entries()],
-    body: await request.clone().text(),
-    timestamp: Date.now(),
-  };
-  
-  // Store in IndexedDB (simplified implementation)
-  const db = await openDatabase();
-  const tx = db.transaction('requests', 'readwrite');
-  const store = tx.objectStore('requests');
-  await store.add(requestData);
-  
-  console.log('[Service Worker] Request queued:', request.url);
-}
-
-/**
- * Open IndexedDB for storing queued requests
- */
-function openDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('mindpal-sync', 1);
-    
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-    
-    request.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains('requests')) {
-        db.createObjectStore('requests', { keyPath: 'timestamp' });
-      }
-    };
-  });
-}
-
-/**
- * Background Sync Event
- * Triggered when the device comes back online
- */
-self.addEventListener('sync', (event) => {
-  console.log('[Service Worker] Background sync triggered:', event.tag);
-  
-  if (event.tag === 'sync-requests') {
-    event.waitUntil(syncQueuedRequests());
-  }
-});
-
-/**
- * Sync Queued Requests
- * Replay all queued requests when back online
- */
-async function syncQueuedRequests() {
-  const db = await openDatabase();
-  const tx = db.transaction('requests', 'readonly');
-  const store = tx.objectStore('requests');
-  const requests = await store.getAll();
-  
-  console.log('[Service Worker] Syncing', requests.length, 'queued requests');
-  
-  for (const requestData of requests) {
-    try {
-      const response = await fetch(requestData.url, {
-        method: requestData.method,
-        headers: new Headers(requestData.headers),
-        body: requestData.body,
-      });
-      
-      if (response.ok) {
-        // Remove from queue after successful sync
-        const deleteTx = db.transaction('requests', 'readwrite');
-        const deleteStore = deleteTx.objectStore('requests');
-        await deleteStore.delete(requestData.timestamp);
-        
-        console.log('[Service Worker] Synced request:', requestData.url);
-      }
-    } catch (error) {
-      console.error('[Service Worker] Failed to sync request:', error);
-    }
   }
 }
 
@@ -295,7 +206,7 @@ async function syncQueuedRequests() {
  */
 self.addEventListener('push', (event) => {
   console.log('[Service Worker] Push notification received');
-  
+
   const data = event.data?.json() || {};
   const title = data.title || 'MindPal';
   const options = {
@@ -307,7 +218,7 @@ self.addEventListener('push', (event) => {
     actions: data.actions || [],
     vibrate: [200, 100, 200],
   };
-  
+
   event.waitUntil(
     self.registration.showNotification(title, options)
   );
@@ -319,11 +230,11 @@ self.addEventListener('push', (event) => {
  */
 self.addEventListener('notificationclick', (event) => {
   console.log('[Service Worker] Notification clicked');
-  
+
   event.notification.close();
-  
+
   const urlToOpen = event.notification.data?.url || '/dashboard';
-  
+
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true })
       .then((clientList) => {
@@ -333,7 +244,7 @@ self.addEventListener('notificationclick', (event) => {
             return client.focus();
           }
         }
-        
+
         // Open new window
         if (clients.openWindow) {
           return clients.openWindow(urlToOpen);
@@ -348,16 +259,27 @@ self.addEventListener('notificationclick', (event) => {
  */
 self.addEventListener('message', (event) => {
   console.log('[Service Worker] Message received:', event.data);
-  
+
   if (event.data?.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
-  
+
   if (event.data?.type === 'CACHE_URLS') {
-    const urls = event.data.urls || [];
-    caches.open(STATIC_CACHE_NAME).then((cache) => {
-      cache.addAll(urls);
+    const urls = Array.isArray(event.data.urls) ? event.data.urls : [];
+    // Only public, same-origin assets may be added to the cache.
+    const cacheable = urls.filter((rawUrl) => {
+      try {
+        const url = new URL(rawUrl, location.href);
+        return url.origin === location.origin && !isNeverCachedUrl(rawUrl);
+      } catch {
+        return false;
+      }
     });
+    event.waitUntil(
+      caches.open(STATIC_CACHE_NAME).then((cache) =>
+        Promise.allSettled(cacheable.map((url) => cache.add(url)))
+      )
+    );
   }
 });
 

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { apiClient } from '@/lib/api'
 import ReactMarkdown from 'react-markdown'
@@ -107,7 +108,8 @@ export default function DashboardPage() {
     try {
       const token = localStorage.getItem('token')
       
-      const response = await fetch('http://localhost:3001/api/documents-stream/stream', {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'
+      const response = await fetch(`${apiUrl}/api/documents-stream/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -120,6 +122,11 @@ export default function DashboardPage() {
           model: selectedModel
         })
       })
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: `HTTP ${response.status}` }))
+        throw new Error(errorData.error || `HTTP ${response.status}`)
+      }
 
       if (!response.body) {
         throw new Error('No response body')
@@ -335,6 +342,20 @@ export default function DashboardPage() {
             >
               👥 Shared
             </button>
+            <Link
+              href="/study-rooms"
+              className="px-4 py-2 bg-gradient-to-r from-indigo-500 to-blue-500 text-white rounded-lg font-semibold hover:opacity-90 transition"
+              title="View Study Rooms"
+            >
+              🏫 Study Rooms
+            </Link>
+            <Link
+              href="/profile"
+              className="px-4 py-2 bg-gradient-to-r from-gray-500 to-gray-600 text-white rounded-lg font-semibold hover:opacity-90 transition"
+              title="View Profile"
+            >
+              👤 Profile
+            </Link>
             <span className="text-gray-700">👋 {user?.name || user?.email}</span>
             <button
               onClick={logout}
@@ -404,7 +425,7 @@ export default function DashboardPage() {
                     {/* Voice Input Component */}
                     <div className="mt-3">
                       <VoiceInput
-                        onTranscriptChange={(transcript) => setNewDoc({ ...newDoc, content: newDoc.content + ' ' + transcript })}
+                        onTranscriptChange={(content) => setNewDoc((prev) => ({ ...prev, content }))}
                         currentValue={newDoc.content}
                         mode="append"
                       />

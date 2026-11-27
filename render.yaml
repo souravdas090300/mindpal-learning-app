@@ -1,5 +1,6 @@
-# Render Infrastructure as Code
-# Deploy with: Connect your GitHub repo to Render and it will auto-detect this file
+# Render Blueprint
+# Deploy with: Render Dashboard -> New -> Blueprint, then select this file.
+# Secrets are not stored here: set the sync:false values in the Render dashboard.
 
 services:
   # Backend API Service
@@ -9,24 +10,32 @@ services:
     region: oregon
     plan: free
     rootDir: apps/api
-    buildCommand: npm install && npm run build
+    # rootDir is apps/api, so step up to the monorepo root for the lockfile.
+    buildCommand: cd ../.. && npm ci && npm run build:api
     startCommand: npm start
+    healthCheckPath: /health
     envVars:
-      # Database
+      # Pin the Node major version; Render's default can change over time.
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # PORT is injected automatically by Render.
+
+      # Database and Supabase (set in the Render dashboard)
       - key: DATABASE_URL
-        sync: false  # Set this manually in Render dashboard
-      
-      # Supabase
+        sync: false
       - key: SUPABASE_URL
         sync: false
-      - key: SUPABASE_ANON_KEY
+      # The public anon key is configured only on the web service below.
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      
-      # JWT Secret
+
+      # Auth (set JWT_SECRET to a long random value in the dashboard)
       - key: JWT_SECRET
-        generateValue: true  # Render will generate a secure random value
-      
-      # AI Provider Keys (Optional)
+        sync: false
+
+      # AI providers
       - key: GOOGLE_API_KEY
         sync: false
       - key: OPENAI_API_KEY
@@ -35,11 +44,13 @@ services:
         sync: false
       - key: DEEPSEEK_API_KEY
         sync: false
-      
-      # Pinecone Vector Database
+
+      # Vector search
       - key: PINECONE_API_KEY
         sync: false
-      
+      - key: PINECONE_INDEX
+        sync: false
+
       # Google OAuth
       - key: GOOGLE_CLIENT_ID
         sync: false
@@ -47,19 +58,44 @@ services:
         sync: false
       - key: GOOGLE_CALLBACK_URL
         value: https://mindpal-api.onrender.com/api/auth/google/callback
-      
-      # Frontend URL
+
+      # Frontend URLs used for redirects and links. Both point at the web service
+      # defined below; Render resolves fromService at deploy time.
+      - key: FRONTEND_URL
+        fromService:
+          type: web
+          name: mindpal-web
+          property: url
       - key: WEB_APP_URL
-        value: https://mindpal.onrender.com
-      
-      # Server Config
-      - key: NODE_ENV
-        value: production
-      - key: PORT
-        value: 3001
-    
-    healthCheckPath: /health
-    
+        fromService:
+          type: web
+          name: mindpal-web
+          property: url
+      # Optional extra browser origins (comma-separated) for custom domains or
+      # Expo web clients. Native clients authenticate with a bearer token.
+      - key: CORS_ORIGINS
+        sync: false
+      - key: MOBILE_ORIGINS
+        sync: false
+
+      # Email delivery (optional unless password reset is needed)
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_SECURE
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+
   # Frontend Web Service
   - type: web
     name: mindpal-web
@@ -67,19 +103,23 @@ services:
     region: oregon
     plan: free
     rootDir: apps/web
-    buildCommand: npm install && npm run build
+    # rootDir is apps/web, so step up to the monorepo root for the lockfile.
+    buildCommand: cd ../.. && npm ci && npm run build:web
     startCommand: npm start
     envVars:
-      # API Connection
+      - key: NODE_VERSION
+        value: "22"
+      # NEXT_PUBLIC_* values are inlined during the build.
       - key: NEXT_PUBLIC_API_URL
         value: https://mindpal-api.onrender.com
-      
-      # Supabase
+      - key: NEXT_PUBLIC_APP_URL
+        fromService:
+          type: web
+          name: mindpal-web
+          property: url
       - key: NEXT_PUBLIC_SUPABASE_URL
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
         sync: false
-      
-      # Node Environment
       - key: NODE_ENV
         value: production

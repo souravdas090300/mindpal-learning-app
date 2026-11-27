@@ -9,6 +9,40 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+interface JwtPayload {
+  userId?: string;
+  email?: string;
+  exp?: number;
+}
+
+function decodeJwtPayload(token: string): JwtPayload | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+
+    const payload = parts[1];
+    if (!payload) return null;
+
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+    const decoded = JSON.parse(new TextDecoder().decode(bytes));
+    return decoded && typeof decoded === 'object' ? decoded as JwtPayload : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Only accept a JWT we can actually use: it must identify a user and not be expired. */
+function getValidPayload(token: string): JwtPayload | null {
+  const payload = decodeJwtPayload(token);
+  if (!payload || !payload.userId) return null;
+  if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+    return null;
+  }
+  return payload;
+}
+
 export default function AuthSuccess() {
   const router = useRouter();
   const [message, setMessage] = useState('Processing your login...');
@@ -17,21 +51,54 @@ export default function AuthSuccess() {
     const params = new URLSearchParams(window.location.search);
     const token = params.get('token');
 
-    if (token) {
-      // Store token in localStorage
-      localStorage.setItem('token', token);
-      setMessage('Login successful! Redirecting...');
+    // Scrub the token from the address bar / browser history immediately.
+    // Any unrelated query parameters are preserved.
+    params.delete('token');
+    const remainingQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${
+      remainingQuery ? `?${remainingQuery}` : ''
+    }${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', cleanUrl);
 
-      // Redirect to dashboard after 1 second
-      setTimeout(() => {
-        router.push('/dashboard');
-      }, 1000);
-    } else {
-      setMessage('Authentication failed. No token received.');
+    const fail = (text: string) => {
+      setMessage(text);
       setTimeout(() => {
         router.push('/');
       }, 3000);
+    };
+
+    if (!token) {
+      fail('Authentication failed. No token received.');
+      return;
     }
+
+    const payload = getValidPayload(token);
+    if (!payload) {
+      fail('Authentication failed. Invalid or expired token.');
+      return;
+    }
+
+    try {
+      // Store token in localStorage
+      localStorage.setItem('token', token);
+
+      // Derive the user from the JWT payload so the dashboard can render it
+      localStorage.setItem('user', JSON.stringify({
+        id: payload.userId,
+        email: payload.email,
+        name: payload.email,
+      }));
+    } catch {
+      fail('Authentication failed. Could not save your session.');
+      return;
+    }
+
+    setMessage('Login successful! Redirecting...');
+
+    // Redirect to dashboard after 1 second
+    setTimeout(() => {
+      router.push('/dashboard');
+    }, 1000);
   }, [router]);
 
   return (

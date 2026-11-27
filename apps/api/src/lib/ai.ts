@@ -16,7 +16,7 @@
  * @requires ANTHROPIC_API_KEY environment variable for Claude
  */
 
-import { AIProviderFactory, AIProvider, GeminiProvider } from "./ai-providers";
+import { AIProviderFactory } from "./ai-providers";
 
 // Log available providers
 console.log('🤖 AI Providers Status:');
@@ -24,11 +24,6 @@ console.log('  - Gemini:', process.env.GOOGLE_API_KEY ? '✅' : '❌');
 console.log('  - OpenAI:', process.env.OPENAI_API_KEY ? '✅' : '❌');
 console.log('  - Claude:', process.env.ANTHROPIC_API_KEY ? '✅' : '❌');
 console.log('  - DeepSeek:', process.env.DEEPSEEK_API_KEY ? '✅' : '❌');
-
-/**
- * Default AI provider (Gemini for backward compatibility)
- */
-const defaultProvider: AIProvider = new GeminiProvider();
 
 /**
  * Generate a concise summary of the given text

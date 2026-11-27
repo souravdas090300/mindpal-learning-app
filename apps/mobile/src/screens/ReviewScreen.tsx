@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,15 @@ import {
   Animated,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import { RootStackParamList, Flashcard } from '../types';
+import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import { CompositeNavigationProp } from '@react-navigation/native';
+import { RootStackParamList, TabParamList, Flashcard } from '../types';
 import { api } from '../lib/api';
 
-type ReviewScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Review'>;
+type ReviewScreenNavigationProp = CompositeNavigationProp<
+  BottomTabNavigationProp<TabParamList, 'ReviewTab'>,
+  StackNavigationProp<RootStackParamList>
+>;
 
 interface Props {
   navigation: ReviewScreenNavigationProp;
@@ -25,6 +30,7 @@ export default function ReviewScreen({ navigation }: Props) {
   const [loading, setLoading] = useState(true);
   const [reviewing, setReviewing] = useState(false);
   const [flipAnimation] = useState(new Animated.Value(0));
+  const cardShownAt = useRef(Date.now());
 
   useEffect(() => {
     loadDueFlashcards();
@@ -38,7 +44,7 @@ export default function ReviewScreen({ navigation }: Props) {
         Alert.alert(
           'No Cards Due',
           'Great job! No flashcards are due for review right now.',
-          [{ text: 'OK', onPress: () => navigation.goBack() }]
+          [{ text: 'OK', onPress: () => navigation.navigate('HomeTab') }]
         );
       }
     } catch (error) {
@@ -72,19 +78,24 @@ export default function ReviewScreen({ navigation }: Props) {
 
     setReviewing(true);
     try {
-      await api.reviewFlashcard(flashcards[currentIndex].id, quality);
-      
+      const timeSpent = Math.max(
+        0,
+        Math.round((Date.now() - cardShownAt.current) / 1000)
+      );
+      await api.reviewFlashcard(flashcards[currentIndex].id, quality, timeSpent);
+
       // Move to next card
       if (currentIndex + 1 < flashcards.length) {
         setCurrentIndex(currentIndex + 1);
         setIsFlipped(false);
         flipAnimation.setValue(0);
+        cardShownAt.current = Date.now();
       } else {
         // All cards reviewed
         Alert.alert(
           'Review Complete!',
           `You reviewed ${flashcards.length} flashcard${flashcards.length > 1 ? 's' : ''}!`,
-          [{ text: 'Done', onPress: () => navigation.goBack() }]
+          [{ text: 'Done', onPress: () => navigation.navigate('HomeTab') }]
         );
       }
     } catch (error) {
@@ -135,7 +146,7 @@ export default function ReviewScreen({ navigation }: Props) {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
+        <TouchableOpacity onPress={() => navigation.navigate('HomeTab')}>
           <Text style={styles.backButton}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>

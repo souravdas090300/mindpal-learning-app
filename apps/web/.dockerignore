@@ -1,0 +1,35 @@
+# .dockerignore for builds that use apps/web as the context.
+# The current Dockerfile is built from the monorepo root (see docker-compose.yml),
+# where selective COPY instructions keep host artifacts out of the image.
+# These rules still protect any legacy `docker build apps/web` invocation.
+
+# Dependencies and build output (installed/generated inside the image)
+node_modules/
+.next/
+.swc/
+coverage/
+*.tsbuildinfo
+npm-debug.log
+*.log
+
+# Environment files may contain secrets; placeholders stay tracked.
+.env
+.env.*
+!.env.example
+
+# VCS / IDE / OS files
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local test and documentation artifacts
+__tests__/
+*.test.ts
+*.test.tsx
+*.test.js
+README.md
+docs/

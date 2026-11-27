@@ -1,11 +1,26 @@
 import { Router } from 'express';
 import { supabase } from '../lib/supabase';
-import { hashPassword, comparePassword, generateToken, authenticateToken, AuthRequest } from '../lib/auth';
+import {
+  hashPassword,
+  comparePassword,
+  generateToken,
+  authenticateToken,
+  AuthRequest,
+  MIN_PASSWORD_LENGTH,
+} from '../lib/auth';
 import { createId } from '@paralleldrive/cuid2';
 import crypto from 'crypto';
 import { sendPasswordResetEmail } from '../lib/email';
+import { authLimiter, passwordResetLimiter } from '../middleware/rate-limit';
 
 const router = Router();
+
+// All credential-handling endpoints are rate limited by IP.
+router.use(authLimiter);
+
+/** Reset tokens are stored hashed so a database leak cannot be used directly. */
+const hashResetToken = (token: string): string =>
+  crypto.createHash('sha256').update(token).digest('hex');
 
 // Signup/Register handler
 const signupHandler = async (req: any, res: any) => {
@@ -15,6 +30,10 @@ const signupHandler = async (req: any, res: any) => {
     // Validate input
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required' });
+    }
+
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
     }
 
     // Check if user already exists
@@ -114,7 +133,7 @@ router.post('/login', async (req, res) => {
       token,
     };
 
-    console.log('✅ Login successful for:', user.email);
+    console.log('✅ Login successful');
     res.json(response);
   } catch (error) {
     console.error('Login error:', error);
@@ -126,7 +145,7 @@ router.post('/login', async (req, res) => {
  * Request password reset
  * POST /api/auth/forgot-password
  */
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', passwordResetLimiter, async (req, res) => {
   try {
     const { email } = req.body;
 
@@ -152,14 +171,19 @@ router.post('/forgot-password', async (req, res) => {
     const resetToken = crypto.randomBytes(32).toString('hex');
     const resetTokenExpiry = new Date(Date.now() + 3600000); // 1 hour
 
-    // Save reset token to database
-    await supabase
+    // Save reset token hash to database
+    const { error: updateError } = await supabase
       .from('users')
       .update({
-        reset_token: resetToken,
+        reset_token: hashResetToken(resetToken),
         reset_token_expiry: resetTokenExpiry.toISOString(),
       })
       .eq('id', user.id);
+
+    if (updateError) {
+      console.error('Failed to store reset token:', updateError);
+      return res.status(500).json({ error: 'Failed to process password reset request' });
+    }
 
     // Send reset email
     const resetUrl = `${process.env.WEB_APP_URL || 'http://localhost:3000'}/reset-password?token=${resetToken}`;
@@ -184,7 +208,7 @@ router.post('/forgot-password', async (req, res) => {
  * Reset password with token
  * POST /api/auth/reset-password
  */
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', passwordResetLimiter, async (req, res) => {
   try {
     const { token, newPassword } = req.body;
 
@@ -196,11 +220,11 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
-    // Find user with valid token
+    // Find user with valid token (token is hashed in the database)
     const { data: user, error } = await supabase
       .from('users')
       .select('*')
-      .eq('reset_token', token)
+      .eq('reset_token', hashResetToken(token))
       .single();
 
     if (error || !user) {
@@ -216,7 +240,7 @@ router.post('/reset-password', async (req, res) => {
     const hashedPassword = await hashPassword(newPassword);
 
     // Update password and clear reset token
-    await supabase
+    const { error: updateError } = await supabase
       .from('users')
       .update({
         password: hashedPassword,
@@ -225,10 +249,41 @@ router.post('/reset-password', async (req, res) => {
       })
       .eq('id', user.id);
 
+    if (updateError) {
+      console.error('Failed to update password:', updateError);
+      return res.status(500).json({ error: 'Failed to reset password' });
+    }
+
     res.json({ message: 'Password reset successful' });
   } catch (error) {
     console.error('Reset password error:', error);
     res.status(500).json({ error: 'Failed to reset password' });
+  }
+});
+
+/**
+ * Validate a reset token before showing the new-password form.
+ * GET /api/auth/validate-reset-token?token=...
+ */
+router.get('/validate-reset-token', passwordResetLimiter, async (req, res) => {
+  try {
+    const token = req.query.token;
+    if (typeof token !== 'string' || !token) {
+      return res.status(400).json({ valid: false, error: 'Token is required' });
+    }
+
+    const { data: user } = await supabase
+      .from('users')
+      .select('reset_token_expiry')
+      .eq('reset_token', hashResetToken(token))
+      .single();
+
+    const valid = Boolean(
+      user && (!user.reset_token_expiry || new Date(user.reset_token_expiry) > new Date())
+    );
+    res.json({ valid });
+  } catch {
+    res.json({ valid: false });
   }
 });
 
@@ -271,10 +326,15 @@ router.post('/change-password', authenticateToken, async (req: AuthRequest, res)
     const hashedPassword = await hashPassword(newPassword);
 
     // Update password
-    await supabase
+    const { error: updateError } = await supabase
       .from('users')
       .update({ password: hashedPassword })
       .eq('id', userId);
+
+    if (updateError) {
+      console.error('Failed to change password:', updateError);
+      return res.status(500).json({ error: 'Failed to change password' });
+    }
 
     res.json({ message: 'Password changed successfully' });
   } catch (error) {

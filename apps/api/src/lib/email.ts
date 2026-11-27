@@ -47,16 +47,10 @@ const createTransporter = () => {
     });
   }
 
-  // Development: use ethereal.email (test account)
-  console.warn('⚠️  No email credentials configured. Using test account.');
-  return nodemailer.createTransport({
-    host: 'smtp.ethereal.email',
-    port: 587,
-    auth: {
-      user: process.env.ETHEREAL_USER || 'test@ethereal.email',
-      pass: process.env.ETHEREAL_PASSWORD || 'test',
-    },
-  });
+  // No silent fallback to a test account. Email sends fail explicitly when no
+  // transport is configured; the API itself can still start.
+  console.warn('⚠️  No email transport configured; emails will not be sent.');
+  return null;
 };
 
 const transporter = createTransporter();
@@ -67,21 +61,18 @@ const transporter = createTransporter();
  * @returns Promise that resolves when email is sent
  */
 export async function sendEmail(options: SendEmailOptions): Promise<void> {
+  if (!transporter) {
+    throw new Error('Email transport is not configured');
+  }
+
   try {
-    const info = await transporter.sendMail({
+    await transporter.sendMail({
       from: process.env.EMAIL_FROM || '"MindPal" <noreply@mindpal.app>',
       to: options.to,
       subject: options.subject,
       html: options.html,
       text: options.text || options.html.replace(/<[^>]*>/g, ''), // Strip HTML for text version
     });
-
-    console.log('✅ Email sent:', info.messageId);
-    
-    // Preview URL for ethereal.email
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('📧 Preview URL:', nodemailer.getTestMessageUrl(info));
-    }
   } catch (error) {
     console.error('❌ Failed to send email:', error);
     throw new Error('Failed to send email');

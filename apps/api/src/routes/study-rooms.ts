@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase';
 import { authenticateToken, AuthRequest } from '../lib/auth';
 import { createId } from '@paralleldrive/cuid2';
 import { getActiveUsersInRoom } from '../lib/socket';
+import { routeParam } from '../lib/params';
 
 const router = Router();
 
@@ -75,7 +76,7 @@ router.get('/', async (req: AuthRequest, res: Response) => {
  */
 router.get('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const userId = req.user?.userId;
 
     const { data: room, error } = await supabase
@@ -177,7 +178,7 @@ router.post('/', async (req: AuthRequest, res: Response) => {
  */
 router.put('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const { name, description, isPublic } = req.body;
     const userId = req.user?.userId;
 
@@ -230,7 +231,7 @@ router.put('/:id', async (req: AuthRequest, res: Response) => {
  */
 router.delete('/:id', async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const userId = req.user?.userId;
 
     // Check if user is the creator

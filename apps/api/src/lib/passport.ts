@@ -9,15 +9,16 @@ import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import { Strategy as JwtStrategy, ExtractJwt } from 'passport-jwt';
 import { PrismaClient } from '@prisma/client';
 import jwt from 'jsonwebtoken';
+import { getJwtSecret } from './env';
 
 const prisma = new PrismaClient();
 
-// Helper function to generate JWT token
-export const generateToken = (userId: string): string => {
+// Helper function to generate JWT token (same format as email/password auth)
+export const generateToken = (userId: string, email?: string): string => {
   return jwt.sign(
-    { userId },
-    process.env.JWT_SECRET || 'your-secret-key',
-    { expiresIn: '30d' }
+    { userId, email },
+    getJwtSecret(),
+    { expiresIn: '7d' }
   );
 };
 
@@ -31,34 +32,33 @@ passport.use(
     },
     async (accessToken, refreshToken, profile, done) => {
       try {
-        // Check if user already exists with this Google ID or email
-        let user = await prisma.user.findFirst({
-          where: {
-            OR: [
-              { googleId: profile.id },
-              { email: profile.emails?.[0]?.value },
-            ],
-          },
-        });
+        const email = profile.emails?.[0]?.value;
+        const profileData = profile._json as { email_verified?: boolean } | undefined;
+
+        if (!email || profileData?.email_verified === false) {
+          return done(new Error('A verified Google email is required'), undefined);
+        }
+
+        // Match only on the stable Google id. Automatic email-based linking
+        // would let a Google account take over an existing password account.
+        let user = await prisma.user.findUnique({ where: { googleId: profile.id } });
 
         if (!user) {
-          // Create new user
+          const existingByEmail = await prisma.user.findUnique({ where: { email } });
+          if (existingByEmail) {
+            return done(
+              new Error('An account with this email already exists. Sign in normally to link Google.'),
+              undefined
+            );
+          }
+
           user = await prisma.user.create({
             data: {
               googleId: profile.id,
-              email: profile.emails?.[0]?.value || '',
+              email,
               name: profile.displayName,
               avatar: profile.photos?.[0]?.value,
               password: null, // No password for OAuth users
-            },
-          });
-        } else if (!user.googleId) {
-          // User exists but without Google ID - link them
-          user = await prisma.user.update({
-            where: { id: user.id },
-            data: { 
-              googleId: profile.id,
-              avatar: profile.photos?.[0]?.value,
             },
           });
         }
@@ -77,7 +77,7 @@ passport.use(
   new JwtStrategy(
     {
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: process.env.JWT_SECRET || 'your-secret-key',
+      secretOrKey: getJwtSecret(),
     },
     async (payload, done) => {
       try {

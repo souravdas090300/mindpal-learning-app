@@ -1,112 +1,100 @@
 /**
- * Authentication Tests
- * 
- * Tests for user registration, login, and JWT token generation
+ * Real tests for the shared authentication module (lib/auth.ts).
  */
+import { hashPassword, comparePassword, generateToken, verifyToken, authenticateToken } from '../lib/auth';
+import { authenticateToken as middlewareAuthenticateToken } from '../middleware/auth';
+import { getJwtSecret } from '../lib/env';
 
-import request from 'supertest';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { mockPrismaClient } from './setup';
-
-describe('Authentication API', () => {
-  const mockUser = {
-    id: '1',
-    email: 'test@example.com',
-    name: 'Test User',
-    password: 'hashedpassword',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-
-  describe('POST /api/auth/signup', () => {
-    it('should create a new user successfully', async () => {
-      const newUser = {
-        email: 'newuser@example.com',
-        password: 'password123',
-        name: 'New User',
-      };
-
-      mockPrismaClient.user.findUnique.mockResolvedValue(null);
-      mockPrismaClient.user.create.mockResolvedValue({
-        ...mockUser,
-        email: newUser.email,
-        name: newUser.name,
-      });
-
-      // Mock bcrypt
-      jest.spyOn(bcrypt, 'hash').mockResolvedValue('hashedpassword' as never);
-      jest.spyOn(jwt, 'sign').mockReturnValue('test-token' as never);
-
-      expect(mockPrismaClient.user.create).toBeDefined();
+describe('lib/auth', () => {
+  describe('password hashing', () => {
+    it('hashes a password and verifies it with comparePassword', async () => {
+      const hash = await hashPassword('correct horse battery staple');
+      expect(hash).not.toBe('correct horse battery staple');
+      await expect(comparePassword('correct horse battery staple', hash)).resolves.toBe(true);
+      await expect(comparePassword('wrong password', hash)).resolves.toBe(false);
     });
 
-    it('should reject duplicate email', async () => {
-      mockPrismaClient.user.findUnique.mockResolvedValue(mockUser);
-
-      expect(mockPrismaClient.user.findUnique).toBeDefined();
-    });
-
-    it('should validate required fields', async () => {
-      const invalidUser = {
-        email: 'test@example.com',
-        // Missing password and name
-      };
-
-      expect(invalidUser.email).toBeDefined();
+    it('returns false for OAuth users with no password', async () => {
+      await expect(comparePassword('anything', null)).resolves.toBe(false);
+      await expect(comparePassword('anything', undefined)).resolves.toBe(false);
     });
   });
 
-  describe('POST /api/auth/login', () => {
-    it('should login successfully with correct credentials', async () => {
-      mockPrismaClient.user.findUnique.mockResolvedValue(mockUser);
-      jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
-      jest.spyOn(jwt, 'sign').mockReturnValue('test-token' as never);
-
-      expect(mockPrismaClient.user.findUnique).toBeDefined();
+  describe('JWT tokens', () => {
+    it('round-trips the canonical payload', () => {
+      const token = generateToken({ userId: 'user-1', email: 'test@example.com' });
+      const payload = verifyToken(token);
+      expect(payload.userId).toBe('user-1');
+      expect(payload.email).toBe('test@example.com');
     });
 
-    it('should reject invalid credentials', async () => {
-      mockPrismaClient.user.findUnique.mockResolvedValue(mockUser);
-      jest.spyOn(bcrypt, 'compare').mockResolvedValue(false as never);
-
-      expect(mockPrismaClient.user.findUnique).toBeDefined();
+    it('uses the configured JWT secret', () => {
+      expect(getJwtSecret()).toBe(process.env.JWT_SECRET);
+      const token = generateToken({ userId: 'user-2' });
+      const payload = verifyToken(token);
+      expect(payload.userId).toBe('user-2');
     });
 
-    it('should reject non-existent user', async () => {
-      mockPrismaClient.user.findUnique.mockResolvedValue(null);
-
-      expect(mockPrismaClient.user.findUnique).toBeDefined();
+    it('rejects tampered tokens', () => {
+      const token = generateToken({ userId: 'user-3' });
+      expect(() => verifyToken(`${token}tampered`)).toThrow();
     });
   });
 
-  describe('JWT Token', () => {
-    it('should generate valid JWT token', () => {
-      const token = jwt.sign(
-        { userId: mockUser.id },
-        process.env.JWT_SECRET || 'test-secret',
-        { expiresIn: '30d' }
-      );
+  describe('authenticateToken middleware', () => {
+    const makeRes = () => {
+      const res: any = {};
+      res.status = jest.fn().mockReturnValue(res);
+      res.json = jest.fn().mockReturnValue(res);
+      return res;
+    };
 
-      expect(token).toBeDefined();
-      expect(typeof token).toBe('string');
+    it('sets both req.user and req.userId for a valid token', () => {
+      const token = generateToken({ userId: 'user-4', email: 'a@b.com' });
+      const req: any = { headers: { authorization: `Bearer ${token}` } };
+      const res = makeRes();
+      const next = jest.fn();
+
+      authenticateToken(req, res, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(req.userId).toBe('user-4');
+      expect(req.user).toMatchObject({ userId: 'user-4', email: 'a@b.com' });
     });
 
-    it('should verify JWT token payload', () => {
-      // Test JWT token structure and payload verification
-      const secret = process.env.JWT_SECRET || 'test-secret-key-123';
-      const payload = { userId: mockUser.id, email: mockUser.email };
-      
-      // Mock verification logic - test that payload can be encoded/decoded
-      const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64');
-      const decodedPayload = JSON.parse(Buffer.from(encodedPayload, 'base64').toString());
-      
-      expect(decodedPayload.userId).toBe(mockUser.id);
-      expect(decodedPayload.email).toBe(mockUser.email);
-      
-      // Verify JWT library functions exist
-      expect(jwt.sign).toBeDefined();
-      expect(jwt.verify).toBeDefined();
+    it('returns 401 without a token', () => {
+      const req: any = { headers: {} };
+      const res = makeRes();
+      const next = jest.fn();
+
+      authenticateToken(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 for an invalid token', () => {
+      const req: any = { headers: { authorization: 'Bearer invalid.token.value' } };
+      const res = makeRes();
+      const next = jest.fn();
+
+      authenticateToken(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('middleware wrapper uses the same token format', () => {
+      const token = generateToken({ userId: 'user-5' });
+      const req: any = { headers: { authorization: `Bearer ${token}` } };
+      const res = makeRes();
+      const next = jest.fn();
+
+      middlewareAuthenticateToken(req, res, next);
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(req.user?.userId).toBe('user-5');
+      expect(req.userId).toBe('user-5');
     });
   });
 });

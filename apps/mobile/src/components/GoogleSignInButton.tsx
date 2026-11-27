@@ -8,12 +8,16 @@ import React from 'react';
 import { TouchableOpacity, Text, StyleSheet, Alert, ActivityIndicator, View, Platform } from 'react-native';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
+import { api } from '../lib/api';
 
 // Required for expo-auth-session to work properly
 WebBrowser.maybeCompleteAuthSession();
 
 interface GoogleSignInButtonProps {
-  onSuccess?: (user: { token: string; user: { id: string; email: string; name?: string; avatar?: string } }) => void;
+  onSuccess?: (user: {
+    token: string;
+    user: { id: string; email: string; name?: string | null; avatar?: string | null };
+  }) => void;
   onError?: (error: string) => void;
 }
 
@@ -46,27 +50,14 @@ export default function GoogleSignInButton({ onSuccess, onError }: GoogleSignInB
 
   const handleGoogleResponse = async (idToken: string) => {
     try {
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:3001';
-      
-      // Send ID token to backend for verification
-      const backendResponse = await fetch(`${apiUrl}/api/auth/google/mobile`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ idToken }),
-      });
+      // The API client verifies the token, stores the JWT and user, and adds
+      // the /api prefix and Authorization header consistently.
+      const response = await api.googleMobile(idToken);
 
-      if (!backendResponse.ok) {
-        throw new Error('Backend authentication failed');
-      }
-
-      const data = await backendResponse.json();
-      
-      if (data.success && data.token) {
+      if (response.token && response.user) {
         onSuccess?.({
-          token: data.token,
-          user: data.user
+          token: response.token,
+          user: response.user,
         });
       } else {
         throw new Error('Invalid response from server');

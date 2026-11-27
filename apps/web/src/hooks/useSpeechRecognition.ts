@@ -27,6 +27,11 @@ interface SpeechRecognitionErrorEvent {
   message: string;
 }
 
+interface UseSpeechRecognitionOptions {
+  /** Called once with each finalized transcript (interim results are ignored) */
+  onFinalTranscript?: (transcript: string) => void;
+}
+
 interface UseSpeechRecognitionReturn {
   /** Current transcribed text */
   transcript: string;
@@ -46,7 +51,9 @@ interface UseSpeechRecognitionReturn {
   confidence: number;
 }
 
-export function useSpeechRecognition(): UseSpeechRecognitionReturn {
+export function useSpeechRecognition({
+  onFinalTranscript,
+}: UseSpeechRecognitionOptions = {}): UseSpeechRecognitionReturn {
   const [transcript, setTranscript] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +62,11 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
   
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
+  const onFinalTranscriptRef = useRef(onFinalTranscript);
+
+  useEffect(() => {
+    onFinalTranscriptRef.current = onFinalTranscript;
+  }, [onFinalTranscript]);
 
   useEffect(() => {
     // Check if browser supports Web Speech API
@@ -103,10 +115,12 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
       }
 
       // Update transcript (append final results, show interim results)
-      setTranscript(prev => {
-        const newTranscript = prev + finalTranscript;
-        return newTranscript;
-      });
+      setTranscript(prev => prev + finalTranscript);
+
+      // Emit each finalized result exactly once (outside of render effects).
+      if (finalTranscript.trim()) {
+        onFinalTranscriptRef.current?.(finalTranscript.trim());
+      }
     };
 
     /**

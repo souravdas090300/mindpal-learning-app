@@ -43,16 +43,23 @@ echo "Please provide the following details:"
 echo ""
 
 read -p "Supabase DATABASE_URL: " database_url
-read -p "JWT Secret (min 32 chars): " jwt_secret
-read -p "Google API Key (Gemini): " google_api_key
+read -p "Supabase URL (https://PROJECT.supabase.co): " supabase_url
+read -sp "Supabase service role key (server-only): " service_role_key; echo
+read -sp "JWT Secret (min 32 chars): " jwt_secret; echo
+read -sp "Google API Key (Gemini): " google_api_key; echo
+read -p "Public web app URL (for OAuth, share links and emails): " frontend_url
 
 # Create .env file for API
 cat > apps/api/.env << EOF
 # Production Environment Variables
 DATABASE_URL="${database_url}"
+SUPABASE_URL="${supabase_url}"
+SUPABASE_SERVICE_ROLE_KEY="${service_role_key}"
 JWT_SECRET="${jwt_secret}"
 NODE_ENV=production
 PORT=3001
+FRONTEND_URL="${frontend_url}"
+WEB_APP_URL="${frontend_url}"
 
 # AI Providers
 GOOGLE_API_KEY="${google_api_key}"
@@ -64,18 +71,16 @@ GOOGLE_API_KEY="${google_api_key}"
 # PINECONE_API_KEY=
 EOF
 
+unset service_role_key jwt_secret google_api_key
 echo -e "${GREEN}✅ .env file created at apps/api/.env${NC}"
 echo ""
 
 # Step 4: Database Setup
 echo -e "${BLUE}Step 4: Initialize Database${NC}"
-read -p "Push schema to Supabase now? (y/n): " push_db
-if [ "$push_db" = "y" ]; then
-    cd apps/api
-    npm install
-    npm run db:push
-    echo -e "${GREEN}✅ Database schema pushed${NC}"
-    cd ../..
+read -p "Apply the canonical schema now? (y/n): " apply_schema
+if [ "$apply_schema" = "y" ]; then
+    echo "Run apps/api/prisma/COMPLETE_SCHEMA.sql in the Supabase SQL Editor."
+    echo "Deploy the API with SUPABASE_SERVICE_ROLE_KEY before enabling RLS."
 fi
 echo ""
 

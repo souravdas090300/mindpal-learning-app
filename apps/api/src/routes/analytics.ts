@@ -46,7 +46,7 @@ router.get("/overview", async (req: AuthRequest, res: Response) => {
     const { count: reviewCount } = await supabase
       .from("review_sessions")
       .select("*", { count: "exact", head: true })
-      .eq("userId", userId);
+      .eq("user_id", userId);
 
     // Get mastered flashcards (repetition >= 5)
     const { count: masteredCount } = await supabase
@@ -67,9 +67,9 @@ router.get("/overview", async (req: AuthRequest, res: Response) => {
       flashcards: flashcardCount || 0,
       reviews: reviewCount || 0,
       masteredCards: masteredCount || 0,
-      totalStudyTime: userStats?.total_study_time || 0,
-      currentStreak: userStats?.current_streak || 0,
-      longestStreak: userStats?.longest_streak || 0,
+      totalStudyTime: userStats?.total_study_time_seconds || 0,
+      currentStreak: userStats?.current_streak_days || 0,
+      longestStreak: userStats?.longest_streak_days || 0,
     });
   } catch (error) {
     console.error("Error fetching overview:", error);
@@ -94,17 +94,17 @@ router.get("/study-time", async (req: AuthRequest, res: Response) => {
     // Get review sessions grouped by date
     const { data: sessions } = await supabase
       .from("review_sessions")
-      .select("reviewed_at, time_spent")
-      .eq("userId", userId)
-      .gte("reviewed_at", startDate.toISOString())
-      .order("reviewed_at", { ascending: true });
+      .select("review_date, time_spent_seconds")
+      .eq("user_id", userId)
+      .gte("review_date", startDate.toISOString())
+      .order("review_date", { ascending: true });
 
     // Group by date
     const studyTimeByDate: Record<string, number> = {};
     
     sessions?.forEach((session) => {
-      const date = new Date(session.reviewed_at).toISOString().split("T")[0];
-      studyTimeByDate[date] = (studyTimeByDate[date] || 0) + (session.time_spent || 0);
+      const date = new Date(session.review_date).toISOString().split("T")[0];
+      studyTimeByDate[date] = (studyTimeByDate[date] || 0) + (session.time_spent_seconds || 0);
     });
 
     // Fill in missing dates with 0
@@ -180,15 +180,15 @@ router.get("/activity-heatmap", async (req: AuthRequest, res: Response) => {
     // Get review sessions for the past year
     const { data: sessions } = await supabase
       .from("review_sessions")
-      .select("reviewed_at")
-      .eq("userId", userId)
-      .gte("reviewed_at", startDate.toISOString());
+      .select("review_date")
+      .eq("user_id", userId)
+      .gte("review_date", startDate.toISOString());
 
     // Count reviews per day
     const activityByDate: Record<string, number> = {};
     
     sessions?.forEach((session) => {
-      const date = new Date(session.reviewed_at).toISOString().split("T")[0];
+      const date = new Date(session.review_date).toISOString().split("T")[0];
       activityByDate[date] = (activityByDate[date] || 0) + 1;
     });
 
@@ -222,9 +222,9 @@ router.get("/performance", async (req: AuthRequest, res: Response) => {
     // Get recent review sessions
     const { data: sessions } = await supabase
       .from("review_sessions")
-      .select("quality, time_spent")
-      .eq("userId", userId)
-      .gte("reviewed_at", startDate.toISOString());
+      .select("quality, time_spent_seconds")
+      .eq("user_id", userId)
+      .gte("review_date", startDate.toISOString());
 
     if (!sessions || sessions.length === 0) {
       return res.json({
@@ -237,7 +237,7 @@ router.get("/performance", async (req: AuthRequest, res: Response) => {
 
     // Calculate metrics
     const totalQuality = sessions.reduce((sum, s) => sum + (s.quality || 0), 0);
-    const totalTime = sessions.reduce((sum, s) => sum + (s.time_spent || 0), 0);
+    const totalTime = sessions.reduce((sum, s) => sum + (s.time_spent_seconds || 0), 0);
     const correctReviews = sessions.filter((s) => (s.quality || 0) >= 3).length;
 
     res.json({
@@ -272,9 +272,9 @@ router.get("/streak", async (req: AuthRequest, res: Response) => {
     // Get recent review dates
     const { data: recentReviews } = await supabase
       .from("review_sessions")
-      .select("reviewed_at")
-      .eq("userId", userId)
-      .order("reviewed_at", { ascending: false })
+      .select("review_date")
+      .eq("user_id", userId)
+      .order("review_date", { ascending: false })
       .limit(365);
 
     // Calculate streak
@@ -286,7 +286,7 @@ router.get("/streak", async (req: AuthRequest, res: Response) => {
       today.setHours(0, 0, 0, 0);
 
       const reviewDates = recentReviews.map(
-        (r) => new Date(r.reviewed_at).toISOString().split("T")[0]
+        (r) => new Date(r.review_date).toISOString().split("T")[0]
       );
       const uniqueDates = [...new Set(reviewDates)].sort().reverse();
 
@@ -322,8 +322,8 @@ router.get("/streak", async (req: AuthRequest, res: Response) => {
 
     res.json({
       currentStreak,
-      longestStreak: userStats?.longest_streak || currentStreak,
-      lastReviewDate: recentReviews?.[0]?.reviewed_at || null,
+      longestStreak: userStats?.longest_streak_days || currentStreak,
+      lastReviewDate: recentReviews?.[0]?.review_date || null,
     });
   } catch (error) {
     console.error("Error fetching streak:", error);

@@ -10,11 +10,15 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import { useFocusEffect } from '@react-navigation/native';
-import { RootStackParamList, Document } from '../types';
+import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import { CompositeNavigationProp, useFocusEffect } from '@react-navigation/native';
+import { RootStackParamList, TabParamList, Document } from '../types';
 import { api } from '../lib/api';
 
-type HomeScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Home'>;
+type HomeScreenNavigationProp = CompositeNavigationProp<
+  BottomTabNavigationProp<TabParamList, 'HomeTab'>,
+  StackNavigationProp<RootStackParamList>
+>;
 
 interface Props {
   navigation: HomeScreenNavigationProp;
@@ -56,7 +60,9 @@ export default function HomeScreen({ navigation }: Props) {
         style: 'destructive',
         onPress: async () => {
           await api.logout();
-          navigation.replace('Login');
+          navigation
+            .getParent<StackNavigationProp<RootStackParamList>>()
+            ?.reset({ index: 0, routes: [{ name: 'Login' }] });
         },
       },
     ]);
@@ -124,7 +130,7 @@ export default function HomeScreen({ navigation }: Props) {
       <View style={styles.bottomNav}>
         <TouchableOpacity
           style={styles.navButton}
-          onPress={() => navigation.navigate('Review')}
+          onPress={() => navigation.navigate('ReviewTab')}
         >
           <Text style={styles.navButtonText}>🎯 Review</Text>
         </TouchableOpacity>

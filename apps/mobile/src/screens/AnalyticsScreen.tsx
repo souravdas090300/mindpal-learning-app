@@ -19,20 +19,11 @@ import {
   RefreshControl,
 } from 'react-native';
 import { api } from '../lib/api';
-
-interface AnalyticsData {
-  totalDocuments: number;
-  totalFlashcards: number;
-  totalReviews: number;
-  studyTimeMinutes: number;
-  currentStreak: number;
-  longestStreak: number;
-  masteredCards: number;
-  averageQuality: number;
-}
+import { AnalyticsOverview, AnalyticsPerformance } from '../types';
 
 export default function AnalyticsScreen() {
-  const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [analytics, setAnalytics] = useState<AnalyticsOverview | null>(null);
+  const [performance, setPerformance] = useState<AnalyticsPerformance | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -42,8 +33,12 @@ export default function AnalyticsScreen() {
 
   const loadAnalytics = async () => {
     try {
-      const data = await api.getAnalyticsOverview();
-      setAnalytics(data);
+      const [overview, performanceData] = await Promise.all([
+        api.getAnalyticsOverview(),
+        api.getAnalyticsPerformance(),
+      ]);
+      setAnalytics(overview);
+      setPerformance(performanceData);
     } catch (error) {
       console.error('Failed to load analytics:', error);
     } finally {
@@ -81,20 +76,20 @@ export default function AnalyticsScreen() {
       <View style={styles.section}>
         <View style={styles.statsGrid}>
           <View style={[styles.statCard, { backgroundColor: '#dbeafe' }]}>
-            <Text style={styles.statValue}>{analytics?.totalDocuments || 0}</Text>
+            <Text style={styles.statValue}>{analytics?.documents || 0}</Text>
             <Text style={styles.statLabel}>Documents</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#fce7f3' }]}>
-            <Text style={styles.statValue}>{analytics?.totalFlashcards || 0}</Text>
+            <Text style={styles.statValue}>{analytics?.flashcards || 0}</Text>
             <Text style={styles.statLabel}>Flashcards</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#dcfce7' }]}>
-            <Text style={styles.statValue}>{analytics?.totalReviews || 0}</Text>
+            <Text style={styles.statValue}>{analytics?.reviews || 0}</Text>
             <Text style={styles.statLabel}>Reviews</Text>
           </View>
           <View style={[styles.statCard, { backgroundColor: '#fef3c7' }]}>
             <Text style={styles.statValue}>
-              {analytics?.studyTimeMinutes || 0}m
+              {Math.round((analytics?.totalStudyTime || 0) / 60)}m
             </Text>
             <Text style={styles.statLabel}>Study Time</Text>
           </View>
@@ -130,7 +125,13 @@ export default function AnalyticsScreen() {
           <View style={styles.performanceItem}>
             <Text style={styles.performanceLabel}>Average Quality</Text>
             <Text style={styles.performanceValue}>
-              {analytics?.averageQuality?.toFixed(1) || '0.0'}/5
+              {Number(performance?.averageQuality ?? 0).toFixed(1)}/5
+            </Text>
+          </View>
+          <View style={styles.performanceItem}>
+            <Text style={styles.performanceLabel}>Accuracy</Text>
+            <Text style={styles.performanceValue}>
+              {performance?.accuracy ?? 0}%
             </Text>
           </View>
         </View>

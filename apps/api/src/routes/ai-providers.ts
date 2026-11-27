@@ -11,6 +11,8 @@
 import { Router, Request, Response } from "express";
 import { AIProviderFactory } from "../lib/ai-providers";
 import { authenticateToken } from "../middleware/auth";
+import { aiLimiter } from "../middleware/rate-limit";
+import { routeParam } from "../lib/params";
 
 const router = Router();
 
@@ -31,10 +33,7 @@ router.get("/", authenticateToken, async (req: Request, res: Response) => {
     res.json(providers);
   } catch (error) {
     console.error("Error getting providers:", error);
-    res.status(500).json({ 
-      error: "Failed to get providers",
-      message: error instanceof Error ? error.message : "Unknown error"
-    });
+    res.status(500).json({ error: "Failed to get providers" });
   }
 });
 
@@ -47,9 +46,9 @@ router.get("/", authenticateToken, async (req: Request, res: Response) => {
  * 
  * @returns {Object} Test results with response time and sample output
  */
-router.get("/test/:provider", authenticateToken, async (req: Request, res: Response) => {
+router.get("/test/:provider", authenticateToken, aiLimiter, async (req: Request, res: Response) => {
   try {
-    const { provider } = req.params;
+    const provider = routeParam(req.params.provider);
     const { model } = req.query;
 
     const testContent = "The Earth revolves around the Sun once per year.";
@@ -70,8 +69,7 @@ router.get("/test/:provider", authenticateToken, async (req: Request, res: Respo
     console.error("Error testing provider:", error);
     res.status(500).json({
       success: false,
-      error: "Failed to test provider",
-      message: error instanceof Error ? error.message : "Unknown error"
+      error: "Failed to test provider"
     });
   }
 });

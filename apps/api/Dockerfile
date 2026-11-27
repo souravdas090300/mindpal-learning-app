@@ -1,42 +1,42 @@
-# Dockerfile for Backend API (Fly.io, Render, etc.)
+# Dockerfile for Backend API
+# Build from the MONOREPO ROOT so npm ci can use the root package-lock.json:
+#   docker build -f apps/api/Dockerfile .
+# The compose service uses `context: .` for the same reason.
 
-# Use official Node.js 20 LTS Alpine image
-FROM node:20-alpine
+FROM node:22-alpine
 
-# Install OpenSSL for Prisma
-RUN apk add --no-cache openssl
+# OpenSSL is required by Prisma. Create an unprivileged runtime user up front.
+RUN apk add --no-cache openssl \
+  && addgroup -S nodejs \
+  && adduser -S -G nodejs nodejs
 
-# Set working directory
 WORKDIR /app
 
-# Copy package files from monorepo root
-COPY package*.json ./
+# npm ci needs every workspace manifest plus the root lockfile.
+COPY package.json package-lock.json ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/mobile/package.json ./apps/mobile/package.json
+RUN npm ci --no-audit --no-fund
 
-# Copy Prisma schema
-COPY prisma ./prisma/
+# Only the API workspace sources are needed for the build.
+COPY apps/api/prisma ./apps/api/prisma
+COPY apps/api/tsconfig.json ./apps/api/tsconfig.json
+COPY apps/api/src ./apps/api/src
+# scripts are defined in the workspace package.json, so run from the workspace.
+RUN npm run build --workspace=api
 
-# Install ALL dependencies (use npm install for monorepo without package-lock in this dir)
-RUN npm install
+WORKDIR /app/apps/api
 
-# Generate Prisma client
-RUN npx prisma generate
-
-# Copy application source code
-COPY . .
-
-# Build TypeScript to JavaScript
-RUN npm run build
-
-# Remove devDependencies to reduce image size (skip this for now to avoid lock file issues)
-# RUN npm ci --only=production
-
-# Expose port (configurable via environment)
+ENV NODE_ENV=production
+# Configurable via PORT at runtime; compose overrides this with 3001.
 ENV PORT=8080
 EXPOSE 8080
 
-# Health check
+# Health check (keep in sync with the API route).
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \
-  CMD node -e "require('http').get('http://localhost:' + process.env.PORT + '/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+  CMD node -e "require('http').get('http://localhost:' + process.env.PORT + '/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)}).on('error', () => process.exit(1))"
 
-# Run the application
+USER nodejs
+
 CMD ["node", "dist/index.js"]

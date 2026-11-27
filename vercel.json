@@ -1,7 +1,7 @@
 {
-  "buildCommand": "npm run build",
-  "devCommand": "npm run dev",
-  "installCommand": "npm install",
+  "buildCommand": "npm run build:web",
+  "devCommand": "npm run dev:web",
+  "installCommand": "npm ci",
   "framework": "nextjs",
   "outputDirectory": "apps/web/.next",
   "headers": [

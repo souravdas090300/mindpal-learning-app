@@ -6,22 +6,30 @@
  * - Pinecone for vector storage and similarity search
  */
 
-import { Pinecone } from '@pinecone-database/pinecone';
-import { OpenAIEmbeddings } from '@langchain/openai';
+import { Pinecone, type Index } from '@pinecone-database/pinecone';
+import OpenAI from 'openai';
+import './env';
 
-// Initialize Pinecone client
-const pinecone = new Pinecone({
-  apiKey: process.env.PINECONE_API_KEY!,
-});
+let pineconeClient: Pinecone | null = null;
+let embeddingClient: OpenAI | null = null;
+let indexClient: Index | null = null;
 
-// Initialize OpenAI embeddings
-const embeddings = new OpenAIEmbeddings({
-  openAIApiKey: process.env.OPENAI_API_KEY!,
-  modelName: 'text-embedding-3-small', // Cost-effective model
-});
+/** Pinecone is optional: clients are created on first use, never at import. */
+export function isVectorSearchConfigured(): boolean {
+  return Boolean(process.env.PINECONE_API_KEY && process.env.OPENAI_API_KEY);
+}
 
-// Get reference to the Pinecone index
-export const pineconeIndex = pinecone.Index('mindpal-documents');
+function getPineconeIndex(): Index {
+  if (!isVectorSearchConfigured()) {
+    throw new Error('PINECONE_API_KEY and OPENAI_API_KEY are required for vector search');
+  }
+  if (!indexClient) {
+    pineconeClient ??= new Pinecone({ apiKey: process.env.PINECONE_API_KEY! });
+    embeddingClient ??= new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+    indexClient = pineconeClient.Index(process.env.PINECONE_INDEX || 'mindpal-documents');
+  }
+  return indexClient;
+}
 
 /**
  * Create embeddings for a text string
@@ -30,7 +38,15 @@ export const pineconeIndex = pinecone.Index('mindpal-documents');
  */
 export const createEmbedding = async (text: string): Promise<number[]> => {
   try {
-    const embedding = await embeddings.embedQuery(text);
+    getPineconeIndex();
+    const response = await embeddingClient!.embeddings.create({
+      model: 'text-embedding-3-small',
+      input: text,
+    });
+    const embedding = response.data[0]?.embedding;
+    if (!embedding?.length) {
+      throw new Error('OpenAI returned an empty embedding');
+    }
     return embedding;
   } catch (error) {
     console.error('Error creating embedding:', error);
@@ -56,7 +72,7 @@ export const storeDocumentVector = async (
     const embedding = await createEmbedding(content);
 
     // Upsert vector to Pinecone
-    await pineconeIndex.upsert([
+    await getPineconeIndex().upsert([
       {
         id: `doc-${documentId}`,
         values: embedding,
@@ -95,7 +111,7 @@ export const searchSimilarDocuments = async (
     const queryEmbedding = await createEmbedding(query);
 
     // Query Pinecone for similar vectors
-    const results = await pineconeIndex.query({
+    const results = await getPineconeIndex().query({
       vector: queryEmbedding,
       topK,
       filter: { userId, type: 'document' },
@@ -122,7 +138,7 @@ export const searchSimilarDocuments = async (
  */
 export const deleteDocumentVector = async (documentId: string): Promise<void> => {
   try {
-    await pineconeIndex.deleteOne(`doc-${documentId}`);
+    await getPineconeIndex().deleteOne(`doc-${documentId}`);
     console.log(`Vector deleted for document ${documentId}`);
   } catch (error) {
     console.error('Error deleting document vector:', error);

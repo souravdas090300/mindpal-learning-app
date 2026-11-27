@@ -1,60 +1,80 @@
 services:
-  # PostgreSQL Database
+  # Local PostgreSQL (optional: override DATABASE_URL to use Supabase instead)
   postgres:
     image: postgres:15-alpine
     container_name: mindpal-db
     restart: unless-stopped
+    # Bind to loopback only; the database does not need to be exposed publicly.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: mindpal_dev
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # Required: set POSTGRES_PASSWORD in the shell or the root .env file
+      # (copy .env.example to .env). There is deliberately no default password.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the environment or root .env file}
+      POSTGRES_DB: ${POSTGRES_DB:-mindpal_dev}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-mindpal_dev}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Backend API
+  # Backend API (Dockerfile builds TypeScript, then runs dist/index.js)
   api:
     build:
-      context: ./apps/api
-      dockerfile: Dockerfile
+      # Root context is required for the monorepo lockfile (npm ci).
+      context: .
+      dockerfile: apps/api/Dockerfile
     container_name: mindpal-api
     restart: unless-stopped
     ports:
       - "3001:3001"
     env_file:
-      - ./apps/api/.env
+      - path: ./apps/api/.env
+        required: false
+    environment:
+      PORT: 3001
+      NODE_ENV: ${NODE_ENV:-development}
+      # Default is derived from the required POSTGRES_PASSWORD; no baked-in password.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mindpal_dev}}
+      FRONTEND_URL: ${WEB_APP_URL:-http://localhost:3000}
+      WEB_APP_URL: ${WEB_APP_URL:-http://localhost:3000}
     depends_on:
       postgres:
         condition: service_healthy
-    volumes:
-      - ./apps/api:/app
-      - /app/node_modules
-    command: npm run dev
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3001/api/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
-  # Frontend Web (Next.js)
+  # Frontend web (Dockerfile builds and serves Next.js standalone output)
   web:
     build:
-      context: ./apps/web
-      dockerfile: Dockerfile
+      # Root context is required for the monorepo lockfile (npm ci) and correct
+      # standalone server paths.
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}
     container_name: mindpal-web
     restart: unless-stopped
     ports:
       - "3000:3000"
     env_file:
-      - ./apps/web/.env
+      - path: ./apps/web/.env.local
+        required: false
+    environment:
+      PORT: 3000
     depends_on:
-      - api
-    volumes:
-      - ./apps/web:/app
-      - /app/node_modules
-      - /app/.next
-    command: npm run dev
+      api:
+        condition: service_healthy
 
 volumes:
   postgres_data:

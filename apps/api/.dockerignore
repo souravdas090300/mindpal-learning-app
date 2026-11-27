@@ -1,4 +1,6 @@
 # .dockerignore - Files to exclude from Docker build
+# The current Dockerfile is built from the monorepo root (see docker-compose.yml);
+# these rules still protect any legacy `docker build apps/api` invocation.
 
 # Node modules (will be installed inside container)
 node_modules/

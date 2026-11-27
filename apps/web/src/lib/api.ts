@@ -53,6 +53,17 @@ interface ShareLink {
   url: string;
 }
 
+interface StudyRoom {
+  id: string;
+  name: string;
+  description: string | null;
+  creator_id: string;
+  is_public: boolean;
+  max_participants: number | null;
+  activeUsers: number;
+  created_at: string;
+}
+
 class ApiClient {
   private token: string | null = null;
 
@@ -83,6 +94,15 @@ class ApiClient {
     }
   }
 
+  // Read the token on every request so tokens written directly to localStorage
+  // (e.g. by the OAuth success page) are always picked up.
+  private getToken(): string | null {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('token');
+    }
+    return this.token;
+  }
+
   private async request(endpoint: string, options: RequestInit = {}) {
     const url = `${API_BASE}${endpoint}`;
     const headers: Record<string, string> = {
@@ -90,8 +110,9 @@ class ApiClient {
       ...(options.headers as Record<string, string>),
     };
 
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
+    const token = this.getToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
     }
 
     const response = await fetch(url, {
@@ -129,6 +150,13 @@ class ApiClient {
 
   async logout() {
     this.clearToken();
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<{ message: string }> {
+    return await this.request('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
   }
 
   async createDocument(title: string, content: string): Promise<Document> {
@@ -173,6 +201,19 @@ class ApiClient {
   async getFlashcards(documentId: string): Promise<Flashcard[]> {
     const data = await this.request(`/api/flashcards/${documentId}`);
     return data.flashcards;
+  }
+
+  async getStudyRooms(): Promise<StudyRoom[]> {
+    const data = await this.request('/api/study-rooms');
+    return data.rooms;
+  }
+
+  async createStudyRoom(name: string, description?: string | null, isPublic = true): Promise<StudyRoom> {
+    const data = await this.request('/api/study-rooms', {
+      method: 'POST',
+      body: JSON.stringify({ name, description: description || null, isPublic }),
+    });
+    return data.room;
   }
 
   async getAIProviders(): Promise<Array<{ id: string; name: string; models: string[]; requiresKey: boolean }>> {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { apiClient } from '@/lib/api';
 
 export default function LoginForm() {
@@ -87,6 +88,14 @@ export default function LoginForm() {
         >
           {loading ? 'Loading...' : (isLogin ? 'Sign In' : 'Create Account')}
         </button>
+
+        {isLogin && (
+          <div className="text-center">
+            <Link href="/forgot-password" className="text-sm text-blue-600 hover:text-blue-500">
+              Forgot password?
+            </Link>
+          </div>
+        )}
       </form>
       
       <div className="mt-4 text-center">

@@ -14,10 +14,71 @@ import { Router, Request, Response } from "express";
 import { supabase } from "../lib/supabase";
 import { authenticateToken, AuthRequest } from "../lib/auth";
 import { createId } from "@paralleldrive/cuid2";
+import { randomBytes } from "crypto";
+import { routeParam } from "../lib/params";
 
 const router = Router();
+const MAX_SHARE_DAYS = 30;
 
-// All routes require authentication
+/**
+ * GET /api/sharing/public/:token
+ * Access a document via share token (no auth required).
+ * Registered before the auth guard so anonymous visitors can open links.
+ */
+router.get("/public/:token", async (req: Request, res: Response) => {
+  try {
+    const token = routeParam(req.params.token);
+
+    const { data: link } = await supabase
+      .from("share_links")
+      .select("*")
+      .eq("share_token", token)
+      .eq("is_active", true)
+      .single();
+
+    if (!link) {
+      return res.status(404).json({ error: "Share link not found or expired" });
+    }
+
+    if (link.expires_at && new Date(link.expires_at) < new Date()) {
+      return res.status(410).json({ error: "Share link has expired" });
+    }
+
+    const { data: document } = await supabase
+      .from("documents")
+      .select('id, title, content, summary, "createdAt"')
+      .eq("id", link.document_id)
+      .single();
+
+    if (!document) {
+      return res.status(404).json({ error: "Document not found" });
+    }
+
+    // Only edit-permission links expose flashcards.
+    const { data: flashcards } = link.permission === "edit"
+      ? await supabase.from("flashcards").select("id, question, answer").eq("documentId", link.document_id)
+      : { data: [] };
+
+    await supabase
+      .from("share_links")
+      .update({
+        access_count: link.access_count + 1,
+        last_accessed_at: new Date().toISOString(),
+      })
+      .eq("id", link.id);
+
+    res.json({
+      document: { ...document, flashcards: flashcards || [] },
+      permission: link.permission,
+      sharedAt: link.created_at,
+    });
+  } catch (error) {
+    console.error("Error accessing shared document:", error);
+    res.status(500).json({ error: "Failed to access shared document" });
+  }
+});
+
+// Every route below this line requires authentication.
 router.use(authenticateToken);
 
 /**
@@ -108,7 +169,7 @@ router.post("/share", async (req: AuthRequest, res: Response) => {
  */
 router.get("/document/:documentId", async (req: AuthRequest, res: Response) => {
   try {
-    const { documentId } = req.params;
+    const documentId = routeParam(req.params.documentId);
     const userId = req.user?.userId;
 
     // Verify ownership
@@ -158,7 +219,7 @@ router.get("/document/:documentId", async (req: AuthRequest, res: Response) => {
  */
 router.delete("/:shareId", async (req: AuthRequest, res: Response) => {
   try {
-    const { shareId } = req.params;
+    const shareId = routeParam(req.params.shareId);
     const userId = req.user?.userId;
 
     // Verify ownership
@@ -189,7 +250,7 @@ router.delete("/:shareId", async (req: AuthRequest, res: Response) => {
  */
 router.put("/:shareId/permission", async (req: AuthRequest, res: Response) => {
   try {
-    const { shareId } = req.params;
+    const shareId = routeParam(req.params.shareId);
     const { permission } = req.body;
     const userId = req.user?.userId;
 
@@ -253,9 +314,9 @@ router.get("/shared-with-me", async (req: AuthRequest, res: Response) => {
           .eq("id", share.owner_id)
           .single();
 
-        // Get flashcards if user has edit permission
+        // Flashcards are only exposed to users with edit permission.
         let flashcards = null;
-        if (share.permission === "edit" || true) {
+        if (share.permission === "edit") {
           const { data: cards } = await supabase
             .from("flashcards")
             .select("*")
@@ -313,15 +374,19 @@ router.post("/link", async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ error: "Document not found" });
     }
 
-    // Generate unique token
-    const shareToken = createId();
+    // High-entropy token: share links are bearer credentials.
+    const shareToken = randomBytes(32).toString("base64url");
     const linkId = createId();
 
-    // Calculate expiration
+    // Cap link lifetime so forgotten links cannot grant indefinite access.
     let expiresAt = null;
-    if (expiresInDays) {
+    if (expiresInDays !== undefined && expiresInDays !== null) {
+      const days = Number(expiresInDays);
+      if (!Number.isFinite(days) || days <= 0 || days > MAX_SHARE_DAYS) {
+        return res.status(400).json({ error: `expiresInDays must be between 1 and ${MAX_SHARE_DAYS}` });
+      }
       const expiration = new Date();
-      expiration.setDate(expiration.getDate() + expiresInDays);
+      expiration.setDate(expiration.getDate() + days);
       expiresAt = expiration.toISOString();
     }
 
@@ -350,7 +415,7 @@ router.post("/link", async (req: AuthRequest, res: Response) => {
     res.json({
       success: true,
       link: shareLink,
-      url: `${process.env.FRONTEND_URL || "http://localhost:3000"}/shared/${shareToken}`,
+      url: `${process.env.FRONTEND_URL || process.env.WEB_APP_URL || "http://localhost:3000"}/shared/${shareToken}`,
     });
   } catch (error) {
     console.error("Error in link endpoint:", error);
@@ -364,7 +429,7 @@ router.post("/link", async (req: AuthRequest, res: Response) => {
  */
 router.get("/links/:documentId", async (req: AuthRequest, res: Response) => {
   try {
-    const { documentId } = req.params;
+    const documentId = routeParam(req.params.documentId);
     const userId = req.user?.userId;
 
     // Verify ownership
@@ -388,7 +453,7 @@ router.get("/links/:documentId", async (req: AuthRequest, res: Response) => {
 
     const linksWithUrls = (links || []).map((link) => ({
       ...link,
-      url: `${process.env.FRONTEND_URL || "http://localhost:3000"}/shared/${link.share_token}`,
+      url: `${process.env.FRONTEND_URL || process.env.WEB_APP_URL || "http://localhost:3000"}/shared/${link.share_token}`,
     }));
 
     res.json(linksWithUrls);
@@ -404,7 +469,7 @@ router.get("/links/:documentId", async (req: AuthRequest, res: Response) => {
  */
 router.delete("/link/:linkId", async (req: AuthRequest, res: Response) => {
   try {
-    const { linkId } = req.params;
+    const linkId = routeParam(req.params.linkId);
     const userId = req.user?.userId;
 
     // Verify ownership
@@ -429,71 +494,6 @@ router.delete("/link/:linkId", async (req: AuthRequest, res: Response) => {
   } catch (error) {
     console.error("Error deactivating link:", error);
     res.status(500).json({ error: "Failed to deactivate link" });
-  }
-});
-
-/**
- * GET /api/sharing/public/:token
- * Access a document via share token (no auth required)
- */
-router.get("/public/:token", async (req: Request, res: Response) => {
-  try {
-    const { token } = req.params;
-
-    // Find share link
-    const { data: link } = await supabase
-      .from("share_links")
-      .select("*")
-      .eq("share_token", token)
-      .eq("is_active", true)
-      .single();
-
-    if (!link) {
-      return res.status(404).json({ error: "Share link not found or expired" });
-    }
-
-    // Check expiration
-    if (link.expires_at && new Date(link.expires_at) < new Date()) {
-      return res.status(410).json({ error: "Share link has expired" });
-    }
-
-    // Get document
-    const { data: document } = await supabase
-      .from("documents")
-      .select("*")
-      .eq("id", link.document_id)
-      .single();
-
-    if (!document) {
-      return res.status(404).json({ error: "Document not found" });
-    }
-
-    // Get flashcards
-    const { data: flashcards } = await supabase
-      .from("flashcards")
-      .select("*")
-      .eq("documentId", link.document_id);
-
-    // Increment access count
-    await supabase
-      .from("share_links")
-      .update({
-        access_count: link.access_count + 1,
-        last_accessed_at: new Date().toISOString(),
-      })
-      .eq("id", link.id);
-
-    res.json({
-      document: {
-        ...document,
-        flashcards,
-      },
-      permission: link.permission,
-      sharedAt: link.created_at,
-    });
-  } catch (error) {
-    console.error("Error accessing shared document:", error);
-    res.status(500).json({ error: "Failed to access shared document" });
   }
 });
 

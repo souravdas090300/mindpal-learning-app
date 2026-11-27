@@ -28,8 +28,11 @@ import { authenticateToken, AuthRequest } from '../lib/auth';
 import { generateSummaryStream, generateFlashcards } from '../lib/ai';
 import { supabase } from '../lib/supabase';
 import { createId } from '@paralleldrive/cuid2';
+import { aiLimiter } from '../middleware/rate-limit';
 
 const router = Router();
+const MAX_CONTENT_LENGTH = 50_000;
+const GENERIC_AI_ERROR = 'AI generation failed. Please try again later.';
 
 /**
  * Authentication Middleware
@@ -60,11 +63,19 @@ router.use(authenticateToken);
  * @authentication Required - JWT token in Authorization header
  * @returns {EventStream} Server-Sent Events stream with progress updates
  */
-router.post('/stream', async (req: AuthRequest, res) => {
-  const { title, content, provider = 'gemini', model } = req.body;
+router.post('/stream', aiLimiter, async (req: AuthRequest, res) => {
+  const { title, content, provider = 'gemini', model } = req.body ?? {};
   const userId = req.user?.userId;
 
-  console.log(`📥 POST /api/documents-stream/stream - Title: ${title}, Provider: ${provider}${model ? `, Model: ${model}` : ''}`);
+  // Validate before opening the SSE stream so clients get a normal HTTP error.
+  if (typeof title !== 'string' || !title.trim() || typeof content !== 'string' || !content.trim()) {
+    return res.status(400).json({ error: 'Title and content are required' });
+  }
+  if (content.length > MAX_CONTENT_LENGTH) {
+    return res.status(413).json({ error: `Content must be at most ${MAX_CONTENT_LENGTH} characters` });
+  }
+
+  console.log('📥 POST /api/documents-stream/stream');
 
   /**
    * Configure Server-Sent Events (SSE) Headers
@@ -139,10 +150,10 @@ router.post('/stream', async (req: AuthRequest, res) => {
       res.write(`event: summary-complete\n`);
       res.write(`data: ${JSON.stringify({ summary: fullSummary.trim() })}\n\n`);
     } catch (aiError: any) {
-      console.error('AI summary generation failed:', aiError.message);
-      // Send error event but continue with flashcard generation
+      console.error('AI summary generation failed:', aiError?.message ?? aiError);
+      // Send a generic error event but continue with flashcard generation
       res.write(`event: summary-error\n`);
-      res.write(`data: ${JSON.stringify({ error: aiError.message })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: GENERIC_AI_ERROR })}\n\n`);
     }
 
     /**
@@ -160,6 +171,7 @@ router.post('/stream', async (req: AuthRequest, res) => {
         const flashcardsToInsert = flashcardData.map((fc: { question: string; answer: string }) => ({
           id: createId(),
           documentId: documentId,
+          userId,
           question: fc.question,
           answer: fc.answer,
           createdAt: new Date().toISOString(),
@@ -173,9 +185,9 @@ router.post('/stream', async (req: AuthRequest, res) => {
         res.write(`data: ${JSON.stringify({ flashcards: flashcardData })}\n\n`);
       }
     } catch (aiError: any) {
-      console.error('Flashcard generation failed:', aiError.message);
+      console.error('Flashcard generation failed:', aiError?.message ?? aiError);
       res.write(`event: flashcards-error\n`);
-      res.write(`data: ${JSON.stringify({ error: aiError.message })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: GENERIC_AI_ERROR })}\n\n`);
     }
 
     // Send completion event
@@ -184,9 +196,9 @@ router.post('/stream', async (req: AuthRequest, res) => {
     res.end();
 
   } catch (error: any) {
-    console.error('Error creating document with streaming:', error);
+    console.error('Error creating document with streaming:', error?.message ?? error);
     res.write(`event: error\n`);
-    res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
+    res.write(`data: ${JSON.stringify({ error: GENERIC_AI_ERROR })}\n\n`);
     res.end();
   }
 });

@@ -17,7 +17,7 @@
 
 'use client';
 
-import { useEffect } from 'react';
+import { useCallback } from 'react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 
 interface VoiceInputProps {
@@ -40,6 +40,19 @@ export default function VoiceInput({
   className = '',
   disabled = false,
 }: VoiceInputProps) {
+  // The hook emits finalized text once; this component owns composing it with
+  // the current field value so callers receive the complete new value.
+  const handleFinalTranscript = useCallback((text: string) => {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+
+    if (mode === 'append' && currentValue.trim()) {
+      onTranscriptChange(`${currentValue.trimEnd()} ${cleanText}`);
+    } else {
+      onTranscriptChange(cleanText);
+    }
+  }, [currentValue, mode, onTranscriptChange]);
+
   const {
     transcript,
     isListening,
@@ -49,18 +62,7 @@ export default function VoiceInput({
     stopListening,
     resetTranscript,
     confidence,
-  } = useSpeechRecognition();
-
-  // Update parent component when transcript changes
-  useEffect(() => {
-    if (transcript) {
-      if (mode === 'append') {
-        onTranscriptChange(currentValue + ' ' + transcript);
-      } else {
-        onTranscriptChange(transcript);
-      }
-    }
-  }, [transcript, mode, currentValue, onTranscriptChange]);
+  } = useSpeechRecognition({ onFinalTranscript: handleFinalTranscript });
 
   const handleToggle = () => {
     if (isListening) {

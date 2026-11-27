@@ -1,163 +1,82 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
- * API Client Tests
- * 
- * Tests for the API client library
+ * Real tests for the web REST client. fetch is mocked; no network is used.
  */
+import { apiClient } from '@/lib/api';
 
-describe('API Client', () => {
-  const mockToken = 'test-jwt-token';
+const sampleUser = { id: 'u1', email: 'test@example.com', name: 'Test' };
 
-  describe('Authentication', () => {
-    it('should login successfully', async () => {
-      const credentials = {
-        email: 'test@example.com',
-        password: 'password123',
-      };
+describe('apiClient', () => {
+  let fetchMock: jest.Mock;
 
-      expect(credentials.email).toBeDefined();
-      expect(credentials.password).toBeDefined();
-    });
-
-    it('should signup successfully', async () => {
-      const userData = {
-        name: 'Test User',
-        email: 'test@example.com',
-        password: 'password123',
-      };
-
-      expect(userData.name).toBeDefined();
-    });
-
-    it('should include token in headers', () => {
-      const headers = {
-        'Authorization': `Bearer ${mockToken}`,
-      };
-
-      expect(headers.Authorization).toContain('Bearer');
-    });
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
   });
 
-  describe('Documents', () => {
-    it('should fetch all documents', async () => {
-      const mockDocuments = [
-        { id: '1', title: 'Doc 1' },
-        { id: '2', title: 'Doc 2' },
-      ];
-
-      expect(mockDocuments).toHaveLength(2);
-    });
-
-    it('should create a document', async () => {
-      const newDocument = {
-        title: 'New Document',
-        content: 'Document content',
-      };
-
-      expect(newDocument.title).toBeDefined();
-      expect(newDocument.content).toBeDefined();
-    });
-
-    it('should update a document', async () => {
-      const updates = {
-        id: '1',
-        title: 'Updated Title',
-      };
-
-      expect(updates.id).toBeDefined();
-    });
-
-    it('should delete a document', async () => {
-      const documentId = '1';
-      expect(documentId).toBeDefined();
-    });
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  describe('Flashcards', () => {
-    it('should fetch due flashcards', async () => {
-      const mockFlashcards = [
-        {
-          id: '1',
-          question: 'Question 1',
-          answer: 'Answer 1',
-          nextReview: new Date(),
-        },
-      ];
-
-      expect(mockFlashcards).toHaveLength(1);
+  const jsonResponse = (body: unknown, ok = true, status = 200) =>
+    Promise.resolve({
+      ok,
+      status,
+      json: () => Promise.resolve(body),
     });
 
-    it('should submit flashcard review', async () => {
-      const review = {
-        flashcardId: '1',
-        quality: 5,
-      };
+  it('stores the token and user after login and sends them on later requests', async () => {
+    fetchMock.mockImplementation(() => jsonResponse({ user: sampleUser, token: 'jwt-token' }));
 
-      expect(review.quality).toBeGreaterThanOrEqual(0);
-      expect(review.quality).toBeLessThanOrEqual(5);
-    });
+    await apiClient.login('test@example.com', 'password');
+
+    expect(localStorage.getItem('token')).toBe('jwt-token');
+    expect(JSON.parse(localStorage.getItem('user') || '{}')).toEqual(sampleUser);
+
+    await apiClient.getDocuments();
+    const [, init] = fetchMock.mock.calls[1];
+    expect(init.headers['Authorization']).toBe('Bearer jwt-token');
+    expect(fetchMock.mock.calls[1][0]).toContain('/api/documents');
   });
 
-  describe('Analytics', () => {
-    it('should fetch analytics overview', async () => {
-      const mockAnalytics = {
-        totalDocuments: 10,
-        totalFlashcards: 50,
-        totalReviews: 200,
-        studyTimeMinutes: 120,
-      };
+  it('reads a token written directly to localStorage', async () => {
+    localStorage.setItem('token', 'external-token');
+    fetchMock.mockImplementation(() => jsonResponse([]));
 
-      expect(mockAnalytics.totalDocuments).toBeGreaterThan(0);
-    });
+    const client = new (apiClient.constructor as any)();
+    await client.getDocuments();
 
-    it('should fetch study streak', async () => {
-      const mockStreak = {
-        currentStreak: 7,
-        longestStreak: 14,
-      };
-
-      expect(mockStreak.currentStreak).toBeGreaterThan(0);
-    });
+    expect(fetchMock.mock.calls[0][1].headers['Authorization']).toBe('Bearer external-token');
   });
 
-  describe('Sharing', () => {
-    it('should create share link', async () => {
-      const shareData = {
-        documentId: 'doc-1',
-        sharedWithEmail: 'user@example.com',
-        permission: 'view',
-        expiresInDays: 7,
-      };
+  it('unwraps { document } from createDocument', async () => {
+    const document = { id: 'd1', title: 'Notes', content: 'Body', summary: null };
+    fetchMock.mockImplementation(() => jsonResponse({ document }, true, 201));
 
-      expect(shareData.permission).toBe('view');
-    });
-
-    it('should fetch shared documents', async () => {
-      const mockShared = [
-        {
-          id: '1',
-          documentId: 'doc-1',
-          sharedWithEmail: 'user@example.com',
-        },
-      ];
-
-      expect(mockShared).toHaveLength(1);
-    });
+    await expect(apiClient.createDocument('Notes', 'Body')).resolves.toEqual(document);
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/documents');
   });
 
-  describe('Error Handling', () => {
-    it('should handle network errors', () => {
-      const error = new Error('Network error');
-      expect(error.message).toBe('Network error');
-    });
+  it('unwraps { flashcards } from getFlashcards', async () => {
+    const flashcards = [{ id: 'f1', question: 'Q?', answer: 'A' }];
+    fetchMock.mockImplementation(() => jsonResponse({ flashcards }));
 
-    it('should handle 401 unauthorized', () => {
-      const statusCode = 401;
-      expect(statusCode).toBe(401);
-    });
+    await expect(apiClient.getFlashcards('d1')).resolves.toEqual(flashcards);
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/flashcards/d1');
+  });
 
-    it('should handle 404 not found', () => {
-      const statusCode = 404;
-      expect(statusCode).toBe(404);
-    });
+  it('throws a useful error for non-2xx responses', async () => {
+    fetchMock.mockImplementation(() => jsonResponse({ error: 'Invalid credentials' }, false, 401));
+
+    await expect(apiClient.login('bad@example.com', 'wrong')).rejects.toThrow('Invalid credentials');
+  });
+
+  it('clears both token and user on logout', () => {
+    localStorage.setItem('token', 't');
+    localStorage.setItem('user', JSON.stringify(sampleUser));
+    apiClient.clearToken();
+    expect(localStorage.getItem('token')).toBeNull();
+    expect(localStorage.getItem('user')).toBeNull();
   });
 });

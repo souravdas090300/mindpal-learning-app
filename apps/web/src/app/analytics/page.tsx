@@ -17,6 +17,8 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'
+
 interface OverviewStats {
   documents: number
   flashcards: number
@@ -46,6 +48,17 @@ interface PerformanceData {
   accuracy: number
 }
 
+interface ActivityData {
+  date: string
+  count: number
+}
+
+interface StreakData {
+  currentStreak: number
+  longestStreak: number
+  lastReviewDate: string | null
+}
+
 export default function AnalyticsPage() {
   const router = useRouter()
   const [loading, setLoading] = useState(true)
@@ -53,6 +66,8 @@ export default function AnalyticsPage() {
   const [studyTime, setStudyTime] = useState<StudyTimeData[]>([])
   const [mastery, setMastery] = useState<MasteryData | null>(null)
   const [performance, setPerformance] = useState<PerformanceData | null>(null)
+  const [activityHeatmap, setActivityHeatmap] = useState<ActivityData[]>([])
+  const [streak, setStreak] = useState<StreakData | null>(null)
 
   useEffect(() => {
     const token = localStorage.getItem('token')
@@ -70,24 +85,30 @@ export default function AnalyticsPage() {
         Authorization: `Bearer ${token}`,
       }
 
-      const [overviewRes, studyTimeRes, masteryRes, performanceRes] = await Promise.all([
-        fetch('http://localhost:3001/api/analytics/overview', { headers }),
-        fetch('http://localhost:3001/api/analytics/study-time?days=30', { headers }),
-        fetch('http://localhost:3001/api/analytics/mastery-progress', { headers }),
-        fetch('http://localhost:3001/api/analytics/performance?days=30', { headers }),
+      const [overviewRes, studyTimeRes, masteryRes, performanceRes, heatmapRes, streakRes] = await Promise.all([
+        fetch(`${API_BASE}/api/analytics/overview`, { headers }),
+        fetch(`${API_BASE}/api/analytics/study-time?days=30`, { headers }),
+        fetch(`${API_BASE}/api/analytics/mastery-progress`, { headers }),
+        fetch(`${API_BASE}/api/analytics/performance?days=30`, { headers }),
+        fetch(`${API_BASE}/api/analytics/activity-heatmap`, { headers }),
+        fetch(`${API_BASE}/api/analytics/streak`, { headers }),
       ])
 
-      const [overviewData, studyTimeData, masteryData, performanceData] = await Promise.all([
+      const [overviewData, studyTimeData, masteryData, performanceData, heatmapData, streakData] = await Promise.all([
         overviewRes.json(),
         studyTimeRes.json(),
         masteryRes.json(),
         performanceRes.json(),
+        heatmapRes.json(),
+        streakRes.json(),
       ])
 
       setOverview(overviewData)
       setStudyTime(studyTimeData)
       setMastery(masteryData)
       setPerformance(performanceData)
+      setActivityHeatmap(Array.isArray(heatmapData) ? heatmapData : [])
+      setStreak(streakData)
     } catch (error) {
       console.error('Failed to fetch analytics:', error)
     } finally {
@@ -104,6 +125,14 @@ export default function AnalyticsPage() {
 
   const getMaxStudyMinutes = () => {
     return Math.max(...studyTime.map(d => d.minutes), 1)
+  }
+
+  const getActivityColor = (count: number) => {
+    if (count === 0) return 'bg-gray-100'
+    if (count === 1) return 'bg-green-100'
+    if (count <= 3) return 'bg-green-300'
+    if (count <= 6) return 'bg-green-500'
+    return 'bg-green-700'
   }
 
   if (loading) {
@@ -194,10 +223,17 @@ export default function AnalyticsPage() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-2xl font-bold mb-2">🔥 Current Streak</h2>
-              <p className="text-5xl font-bold mb-2">{overview?.currentStreak || 0} days</p>
-              <p className="text-orange-100">
-                Longest: {overview?.longestStreak || 0} days
+              <p className="text-5xl font-bold mb-2">
+                {streak?.currentStreak ?? overview?.currentStreak ?? 0} days
               </p>
+              <p className="text-orange-100">
+                Longest: {streak?.longestStreak ?? overview?.longestStreak ?? 0} days
+              </p>
+              {streak?.lastReviewDate && (
+                <p className="text-orange-100 mt-1">
+                  Last review: {new Date(streak.lastReviewDate).toLocaleDateString()}
+                </p>
+              )}
             </div>
             <div className="text-8xl opacity-50">🔥</div>
           </div>
@@ -207,8 +243,8 @@ export default function AnalyticsPage() {
           {/* Study Time Chart */}
           <div className="bg-white rounded-xl shadow-md p-6">
             <h3 className="text-xl font-bold text-gray-900 mb-4">📈 Study Time (Last 30 Days)</h3>
-            <div className="space-y-2">
-              {studyTime.slice(-7).reverse().map((day, index) => {
+            <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+              {studyTime.slice(-30).reverse().map((day, index) => {
                 const maxMinutes = getMaxStudyMinutes()
                 const percentage = (day.minutes / maxMinutes) * 100
                 return (
@@ -294,6 +330,35 @@ export default function AnalyticsPage() {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Activity Heatmap */}
+        <div className="bg-white rounded-xl shadow-md p-6 mb-8">
+          <h3 className="text-xl font-bold text-gray-900 mb-4">🔥 Activity Heatmap</h3>
+          {activityHeatmap.length === 0 ? (
+            <p className="text-gray-500">No study activity recorded yet.</p>
+          ) : (
+            <div className="grid grid-cols-7 gap-1 max-w-md">
+              {[...activityHeatmap]
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map((day) => (
+                  <div
+                    key={day.date}
+                    title={`${day.date}: ${day.count} review${day.count === 1 ? '' : 's'}`}
+                    className={`h-4 rounded ${getActivityColor(day.count)}`}
+                  />
+                ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2 mt-4 text-xs text-gray-500">
+            <span>Less</span>
+            <span className="w-4 h-4 rounded bg-gray-100" />
+            <span className="w-4 h-4 rounded bg-green-100" />
+            <span className="w-4 h-4 rounded bg-green-300" />
+            <span className="w-4 h-4 rounded bg-green-500" />
+            <span className="w-4 h-4 rounded bg-green-700" />
+            <span>More</span>
           </div>
         </div>
 

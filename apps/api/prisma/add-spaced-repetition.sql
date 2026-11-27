@@ -10,13 +10,16 @@ ADD COLUMN IF NOT EXISTS next_review_date TIMESTAMP,
 ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMP,
 ADD COLUMN IF NOT EXISTS times_reviewed INTEGER DEFAULT 0;
 
+-- Ownership lives on the flashcard itself (added by COMPLETE_SCHEMA.sql).
+ALTER TABLE flashcards ADD COLUMN IF NOT EXISTS "userId" TEXT;
+
 -- Create index for efficient querying of due cards
-CREATE INDEX IF NOT EXISTS idx_flashcards_next_review 
-ON flashcards(next_review_date, user_id);
+CREATE INDEX IF NOT EXISTS idx_flashcards_next_review
+ON flashcards(next_review_date, "userId");
 
 -- Create index for user's review statistics
-CREATE INDEX IF NOT EXISTS idx_flashcards_user_repetition 
-ON flashcards(user_id, repetition);
+CREATE INDEX IF NOT EXISTS idx_flashcards_user_repetition
+ON flashcards("userId", repetition);
 
 -- Create review_sessions table to track study sessions
 CREATE TABLE IF NOT EXISTS review_sessions (

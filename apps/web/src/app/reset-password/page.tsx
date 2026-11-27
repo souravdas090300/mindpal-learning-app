@@ -12,6 +12,7 @@ import axios from 'axios';
 import Link from 'next/link';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const MIN_PASSWORD_LENGTH = 12;
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -22,31 +23,61 @@ function ResetPasswordForm() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  // `error` is reserved for invalid/expired reset links; form errors use
+  // `submitError` so the password form stays visible while they are shown.
   const [error, setError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [passwordTouched, setPasswordTouched] = useState(false);
   const [validatingToken, setValidatingToken] = useState(true);
 
   useEffect(() => {
-    // Validate token on mount
+    // Validate the reset token before showing the new-password form
     if (!token) {
       setError('Invalid or missing reset token');
       setValidatingToken(false);
-    } else {
-      setValidatingToken(false);
+      return;
     }
+
+    let cancelled = false;
+
+    const validateToken = async () => {
+      try {
+        const response = await axios.get(
+          `${API_URL}/api/auth/validate-reset-token?token=${encodeURIComponent(token)}`
+        );
+        if (!cancelled && !response.data?.valid) {
+          setError('This password reset link is invalid or has expired.');
+        }
+      } catch {
+        if (!cancelled) {
+          setError('Unable to validate reset link. It may have expired.');
+        }
+      } finally {
+        if (!cancelled) {
+          setValidatingToken(false);
+        }
+      }
+    };
+
+    validateToken();
+    return () => {
+      cancelled = true;
+    };
   }, [token]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setSubmitError('');
 
     // Validation
     if (password !== confirmPassword) {
-      setError('Passwords do not match');
+      setSubmitError('Passwords do not match');
       return;
     }
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters long');
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setPasswordTouched(true);
+      setSubmitError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long`);
       return;
     }
 
@@ -64,7 +95,7 @@ function ResetPasswordForm() {
       }, 3000);
     } catch (error: unknown) {
       const err = error as { response?: { data?: { error?: string } } };
-      setError(err.response?.data?.error || 'Failed to reset password. The link may have expired.');
+      setSubmitError(err.response?.data?.error || 'Failed to reset password. The link may have expired.');
     } finally {
       setLoading(false);
     }
@@ -155,9 +186,9 @@ function ResetPasswordForm() {
         </div>
 
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
-          {error && !success && (
+          {submitError && !success && (
             <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
-              {error}
+              {submitError}
             </div>
           )}
 
@@ -173,12 +204,17 @@ function ResetPasswordForm() {
                 autoComplete="new-password"
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setPasswordTouched(true);
+                }}
                 className="appearance-none relative block w-full px-3 py-2 border border-gray-300 rounded-lg placeholder-gray-500 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 placeholder="Enter new password"
-                minLength={8}
+                minLength={MIN_PASSWORD_LENGTH}
               />
-              <p className="mt-1 text-sm text-gray-500">Must be at least 8 characters</p>
+              <p className={`mt-1 text-sm ${passwordTouched && password.length < MIN_PASSWORD_LENGTH ? 'text-red-600' : 'text-gray-500'}`}>
+                Must be at least {MIN_PASSWORD_LENGTH} characters
+              </p>
             </div>
 
             <div>
@@ -195,7 +231,7 @@ function ResetPasswordForm() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 className="appearance-none relative block w-full px-3 py-2 border border-gray-300 rounded-lg placeholder-gray-500 text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                 placeholder="Confirm new password"
-                minLength={8}
+                minLength={MIN_PASSWORD_LENGTH}
               />
             </div>
           </div>

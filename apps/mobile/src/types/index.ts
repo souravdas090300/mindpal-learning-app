@@ -1,10 +1,12 @@
 // Type definitions for MindPal mobile app
+import type { NavigatorScreenParams } from '@react-navigation/native';
 
 export interface User {
   id: string;
   email: string;
   name: string | null;
-  createdAt: string;
+  createdAt?: string;
+  avatar?: string | null;
 }
 
 export interface Document {
@@ -42,15 +44,63 @@ export interface ApiError {
   error: string;
 }
 
+export interface ReviewDueResponse {
+  flashcards: Flashcard[];
+  stats: Record<string, number>;
+  message: string;
+}
+
+export interface AnalyticsOverview {
+  documents: number;
+  flashcards: number;
+  reviews: number;
+  masteredCards: number;
+  totalStudyTime: number;
+  currentStreak: number;
+  longestStreak: number;
+}
+
+export interface AnalyticsPerformance {
+  averageQuality: number | string;
+  averageTime: number;
+  totalReviews: number;
+  accuracy: number;
+}
+
+export interface StudyTimeEntry {
+  date: string;
+  minutes: number;
+}
+
+export interface MasteryProgress {
+  new: number;
+  learning: number;
+  familiar: number;
+  mastered: number;
+}
+
+export interface SharedDocumentResponse {
+  document: Document;
+  permission: string;
+  sharedAt: string;
+}
+
+export interface StudyRoom {
+  id: string;
+  name: string;
+  description?: string | null;
+  creator_id?: string;
+  is_public?: boolean;
+  activeUsers?: number;
+}
+
 // Navigation types
 export type RootStackParamList = {
   Login: undefined;
   Signup: undefined;
-  Main: undefined;
-  Home: undefined;
+  Main: NavigatorScreenParams<TabParamList> | undefined;
   CreateDocument: undefined;
   DocumentDetail: { documentId: string };
-  Review: undefined;
 };
 
 // Bottom Tab Navigation types

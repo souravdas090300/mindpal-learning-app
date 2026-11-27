@@ -12,11 +12,13 @@ import {
   ScrollView,
 } from 'react-native';
 import { StackNavigationProp } from '@react-navigation/stack';
-import { RootStackParamList } from '../types';
+import { RootStackParamList, User } from '../types';
 import { api } from '../lib/api';
 import GoogleSignInButton from '../components/GoogleSignInButton';
 
 type LoginScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Login'>;
+
+const MIN_PASSWORD_LENGTH = 12;
 
 interface Props {
   navigation: LoginScreenNavigationProp;
@@ -28,8 +30,11 @@ export default function LoginScreen({ navigation }: Props) {
   const [name, setName] = useState('');
   const [isRegister, setIsRegister] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
 
   const handleAuth = async () => {
+    setPasswordError('');
+
     if (!email || !password) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
@@ -40,6 +45,11 @@ export default function LoginScreen({ navigation }: Props) {
       return;
     }
 
+    if (isRegister && password.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      return;
+    }
+
     setLoading(true);
     try {
       if (isRegister) {
@@ -47,7 +57,7 @@ export default function LoginScreen({ navigation }: Props) {
       } else {
         await api.login(email, password);
       }
-      navigation.replace('Home');
+      navigation.replace('Main');
     } catch (error) {
       Alert.alert('Error', error instanceof Error ? error.message : 'Authentication failed');
     } finally {
@@ -55,9 +65,27 @@ export default function LoginScreen({ navigation }: Props) {
     }
   };
 
-  const handleGoogleSuccess = (data: { token: string; user: { id: string; email: string; name?: string } }) => {
-    Alert.alert('Success', `Welcome ${data.user.name}!`);
-    navigation.replace('Home');
+  const handleGoogleSuccess = async (data: {
+    token: string;
+    user: { id: string; email: string; name?: string | null; avatar?: string | null };
+  }) => {
+    try {
+      // The Google button stores the session through the API client too; save it
+      // here as well so the app is signed in even if the callback changes.
+      await api.setToken(data.token);
+      const googleUser: User = {
+        id: data.user.id,
+        email: data.user.email,
+        name: data.user.name ?? null,
+        avatar: data.user.avatar,
+        createdAt: new Date().toISOString(),
+      };
+      await api.setUser(googleUser);
+      Alert.alert('Success', `Welcome ${data.user.name || data.user.email}!`);
+      navigation.replace('Main');
+    } catch {
+      Alert.alert('Error', 'Failed to save your Google sign-in session');
+    }
   };
 
   const handleGoogleError = (error: string) => {
@@ -111,9 +139,17 @@ export default function LoginScreen({ navigation }: Props) {
           style={styles.input}
           placeholder="Password"
           value={password}
-          onChangeText={setPassword}
+          onChangeText={(value) => {
+            setPassword(value);
+            setPasswordError('');
+          }}
           secureTextEntry
         />
+        {isRegister && (
+          <Text style={passwordError ? styles.errorText : styles.hintText}>
+            {passwordError || `Password must be at least ${MIN_PASSWORD_LENGTH} characters`}
+          </Text>
+        )}
 
         <TouchableOpacity
           style={[styles.button, loading && styles.buttonDisabled]}
@@ -131,7 +167,10 @@ export default function LoginScreen({ navigation }: Props) {
 
         <TouchableOpacity
           style={styles.switchButton}
-          onPress={() => setIsRegister(!isRegister)}
+          onPress={() => {
+            setIsRegister(!isRegister);
+            setPasswordError('');
+          }}
           disabled={loading}
         >
           <Text style={styles.switchText}>
@@ -197,6 +236,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     borderWidth: 1,
     borderColor: '#ddd',
+  },
+  hintText: {
+    color: '#6b7280',
+    fontSize: 12,
+    marginTop: -10,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: '#dc2626',
+    fontSize: 12,
+    marginTop: -10,
+    marginBottom: 12,
   },
   button: {
     backgroundColor: '#007AFF',

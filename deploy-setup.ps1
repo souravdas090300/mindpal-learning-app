@@ -35,16 +35,26 @@ Write-Host "`nStep 3: Configure Environment Variables" -ForegroundColor Blue
 Write-Host "Please provide the following details:`n"
 
 $databaseUrl = Read-Host "Supabase DATABASE_URL"
-$jwtSecret = Read-Host "JWT Secret (min 32 chars)"
-$googleApiKey = Read-Host "Google API Key (Gemini)"
+$supabaseUrl = Read-Host "Supabase URL (https://PROJECT.supabase.co)"
+$serviceRoleSecret = Read-Host "Supabase service role key (server-only)" -AsSecureString
+$serviceRoleKey = [System.Net.NetworkCredential]::new('', $serviceRoleSecret).Password
+$jwtSecretSecure = Read-Host "JWT Secret (min 32 chars)" -AsSecureString
+$jwtSecret = [System.Net.NetworkCredential]::new('', $jwtSecretSecure).Password
+$googleApiKeySecure = Read-Host "Google API Key (Gemini)" -AsSecureString
+$googleApiKey = [System.Net.NetworkCredential]::new('', $googleApiKeySecure).Password
+$frontendUrl = Read-Host "Public web app URL (for OAuth, share links and emails)"
 
 # Create .env file for API
 $envContent = @"
 # Production Environment Variables
 DATABASE_URL="$databaseUrl"
+SUPABASE_URL="$supabaseUrl"
+SUPABASE_SERVICE_ROLE_KEY="$serviceRoleKey"
 JWT_SECRET="$jwtSecret"
 NODE_ENV=production
 PORT=3001
+FRONTEND_URL="$frontendUrl"
+WEB_APP_URL="$frontendUrl"
 
 # AI Providers
 GOOGLE_API_KEY="$googleApiKey"
@@ -57,17 +67,17 @@ GOOGLE_API_KEY="$googleApiKey"
 "@
 
 $envContent | Out-File -FilePath "apps\api\.env" -Encoding utf8
+$serviceRoleKey = $null
+$jwtSecret = $null
+$googleApiKey = $null
 Write-Host "✅ .env file created at apps\api\.env`n" -ForegroundColor Green
 
 # Step 4: Database Setup
 Write-Host "Step 4: Initialize Database" -ForegroundColor Blue
-$pushDb = Read-Host "Push schema to Supabase now? (y/n)"
-if ($pushDb -eq "y") {
-    Push-Location apps\api
-    npm install
-    npm run db:push
-    Write-Host "✅ Database schema pushed`n" -ForegroundColor Green
-    Pop-Location
+$applySchema = Read-Host "Apply the canonical schema now? (y/n)"
+if ($applySchema -eq "y") {
+    Write-Host "Run apps\api\prisma\COMPLETE_SCHEMA.sql in the Supabase SQL Editor." -ForegroundColor Yellow
+    Write-Host "Deploy the API with SUPABASE_SERVICE_ROLE_KEY before enabling RLS.`n" -ForegroundColor Yellow
 }
 
 # Step 5: Build Test

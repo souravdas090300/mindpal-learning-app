@@ -1,45 +1,106 @@
 /**
  * Profile Screen
- * 
- * User profile and settings.
+ *
+ * Shows the signed-in user and account actions (logout / change password).
  */
 
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
+  TextInput,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  ActivityIndicator,
   Alert,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useNavigation } from '@react-navigation/native';
+import {
+  CompositeNavigationProp,
+  useFocusEffect,
+  useNavigation,
+} from '@react-navigation/native';
+import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import { StackNavigationProp } from '@react-navigation/stack';
+import { api } from '../lib/api';
+import { RootStackParamList, TabParamList, User } from '../types';
+
+type ProfileNavigationProp = CompositeNavigationProp<
+  BottomTabNavigationProp<TabParamList, 'ProfileTab'>,
+  StackNavigationProp<RootStackParamList>
+>;
+
+const MIN_PASSWORD_LENGTH = 12;
 
 export default function ProfileScreen() {
-  const [user, setUser] = useState<any>(null);
-  const navigation = useNavigation();
+  const navigation = useNavigation<ProfileNavigationProp>();
+  const [user, setUser] = useState<User | null>(null);
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      api.getUser().then((storedUser) => {
+        if (active) setUser(storedUser);
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   const handleLogout = async () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            await AsyncStorage.removeItem('token');
-            await AsyncStorage.removeItem('user');
-            navigation.reset({
-              index: 0,
-              routes: [{ name: 'Login' as never }],
-            });
-          },
+    Alert.alert('Logout', 'Are you sure you want to logout?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Logout',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.logout();
+            navigation
+              .getParent<StackNavigationProp<RootStackParamList>>()
+              ?.reset({ index: 0, routes: [{ name: 'Login' }] });
+          } catch {
+            Alert.alert('Error', 'Failed to logout');
+          }
         },
-      ]
-    );
+      },
+    ]);
+  };
+
+  const handleChangePassword = async () => {
+    setPasswordError('');
+
+    if (!currentPassword || !newPassword) {
+      Alert.alert('Error', 'Please fill in both password fields');
+      return;
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setPasswordError(`New password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setPasswordError('');
+      setShowPasswordForm(false);
+      Alert.alert('Success', 'Password changed successfully');
+    } catch (error) {
+      Alert.alert(
+        'Error',
+        error instanceof Error ? error.message : 'Failed to change password'
+      );
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
   return (
@@ -48,36 +109,59 @@ export default function ProfileScreen() {
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>👤</Text>
         </View>
-        <Text style={styles.name}>User</Text>
-        <Text style={styles.email}>user@example.com</Text>
+        <Text style={styles.name}>{user?.name || 'User'}</Text>
+        <Text style={styles.email}>{user?.email || 'Not signed in'}</Text>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Settings</Text>
-        
-        <TouchableOpacity style={styles.settingItem}>
-          <Text style={styles.settingIcon}>🔔</Text>
-          <Text style={styles.settingText}>Notifications</Text>
-          <Text style={styles.settingArrow}>›</Text>
-        </TouchableOpacity>
+        <Text style={styles.sectionTitle}>Account</Text>
 
-        <TouchableOpacity style={styles.settingItem}>
-          <Text style={styles.settingIcon}>🎨</Text>
-          <Text style={styles.settingText}>Appearance</Text>
-          <Text style={styles.settingArrow}>›</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.settingItem}>
+        <TouchableOpacity
+          style={styles.settingItem}
+          onPress={() => setShowPasswordForm((visible) => !visible)}
+        >
           <Text style={styles.settingIcon}>🔐</Text>
-          <Text style={styles.settingText}>Privacy</Text>
-          <Text style={styles.settingArrow}>›</Text>
+          <Text style={styles.settingText}>Change Password</Text>
+          <Text style={styles.settingArrow}>{showPasswordForm ? '−' : '›'}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingItem}>
-          <Text style={styles.settingIcon}>ℹ️</Text>
-          <Text style={styles.settingText}>About</Text>
-          <Text style={styles.settingArrow}>›</Text>
-        </TouchableOpacity>
+        {showPasswordForm && (
+          <View style={styles.passwordForm}>
+            <TextInput
+              style={styles.input}
+              placeholder="Current password"
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            <TextInput
+              style={styles.input}
+              placeholder={`New password (min ${MIN_PASSWORD_LENGTH} characters)`}
+              value={newPassword}
+              onChangeText={(value) => {
+                setNewPassword(value);
+                setPasswordError('');
+              }}
+              secureTextEntry
+              autoCapitalize="none"
+            />
+            {passwordError ? (
+              <Text style={styles.errorText}>{passwordError}</Text>
+            ) : null}
+            <TouchableOpacity
+              style={[styles.saveButton, savingPassword && styles.buttonDisabled]}
+              onPress={handleChangePassword}
+              disabled={savingPassword}
+            >
+              {savingPassword ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.saveButtonText}>Save Password</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
@@ -157,6 +241,38 @@ const styles = StyleSheet.create({
   settingArrow: {
     fontSize: 24,
     color: '#9ca3af',
+  },
+  passwordForm: {
+    padding: 16,
+  },
+  input: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 8,
+    padding: 14,
+    fontSize: 16,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: '#dc2626',
+    fontSize: 12,
+    marginTop: -6,
+    marginBottom: 10,
+  },
+  saveButton: {
+    backgroundColor: '#6366f1',
+    borderRadius: 8,
+    padding: 14,
+    alignItems: 'center',
+  },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
+  saveButtonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '600',
   },
   logoutButton: {
     margin: 20,

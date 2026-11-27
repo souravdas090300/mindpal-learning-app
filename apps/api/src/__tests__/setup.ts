@@ -55,9 +55,11 @@ export const mockPrismaClient = {
 // Mock environment variables
 process.env.JWT_SECRET = 'test-jwt-secret-key-for-testing-only';
 process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
+process.env.GOOGLE_API_KEY = 'test-google-key';
 process.env.GEMINI_API_KEY = 'test-gemini-key';
 process.env.OPENAI_API_KEY = 'test-openai-key';
 process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
+process.env.DEEPSEEK_API_KEY = 'test-deepseek-key';
 
 // Global test setup
 beforeAll(() => {

@@ -2,8 +2,16 @@ import { Router } from 'express';
 import { supabase } from '../lib/supabase';
 import { authenticateToken, AuthRequest } from '../lib/auth';
 import { generateSummary, generateFlashcards } from '../lib/ai';
-import { storeDocumentVector, searchSimilarDocuments, updateDocumentVector, deleteDocumentVector } from '../lib/pinecone';
+import {
+  storeDocumentVector,
+  searchSimilarDocuments,
+  updateDocumentVector,
+  deleteDocumentVector,
+  isVectorSearchConfigured,
+} from '../lib/pinecone';
 import { createId } from '@paralleldrive/cuid2';
+import { aiLimiter } from '../middleware/rate-limit';
+import { routeParam } from '../lib/params';
 
 const router = Router();
 
@@ -48,36 +56,43 @@ router.get('/search', async (req: AuthRequest, res) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    // Search for similar documents using Pinecone
-    const vectorResults = await searchSimilarDocuments(query, userId);
+    // Prefer semantic search when Pinecone is configured, otherwise fall back
+    // to a simple case-insensitive title/content search.
+    const { data: ownDocuments, error: fallbackError } = await supabase
+      .from('documents')
+      .select('*, flashcards (*)')
+      .eq('userId', userId);
+    if (fallbackError) throw fallbackError;
 
-    if (vectorResults.length === 0) {
-      return res.json({ results: [] });
+    let results: Array<{ document: any; score?: number }> = [];
+
+    if (isVectorSearchConfigured()) {
+      try {
+        const vectorResults = await searchSimilarDocuments(query, userId);
+        results = vectorResults
+          .filter((r) => r.documentId)
+          .map((r) => ({
+            score: r.score,
+            document: ownDocuments?.find((doc) => doc.id === r.documentId) ?? null,
+          }))
+          .filter((r) => r.document);
+      } catch (vectorError) {
+        console.warn('Vector search unavailable, using text search:', vectorError);
+      }
     }
 
-    // Fetch full document details from database
-    const documentIds = vectorResults.map((r) => r.documentId).filter(Boolean);
-    const { data: documents, error: dbError } = await supabase
-      .from('documents')
-      .select(`
-        *,
-        flashcards (*)
-      `)
-      .in('id', documentIds)
-      .eq('userId', userId);
+    if (results.length === 0) {
+      const needle = query.toLowerCase();
+      results = (ownDocuments || [])
+        .filter(
+          (doc) =>
+            doc.title.toLowerCase().includes(needle) ||
+            (doc.content || '').toLowerCase().includes(needle)
+        )
+        .map((document) => ({ document }));
+    }
 
-    if (dbError) throw dbError;
-
-    // Combine vector results with full document data
-    const enhancedResults = vectorResults.map((vectorResult) => {
-      const fullDocument = documents?.find((doc) => doc.id === vectorResult.documentId);
-      return {
-        ...vectorResult,
-        document: fullDocument,
-      };
-    });
-
-    res.json({ results: enhancedResults });
+    res.json({ results });
   } catch (error) {
     console.error('Search error:', error);
     res.status(500).json({ error: 'Search failed' });
@@ -87,7 +102,7 @@ router.get('/search', async (req: AuthRequest, res) => {
 // Get a single document
 router.get('/:id', async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const userId = req.user?.userId;
 
     const { data: document, error } = await supabase
@@ -112,7 +127,7 @@ router.get('/:id', async (req: AuthRequest, res) => {
 });
 
 // Create a new document with AI-generated summary and flashcards
-router.post('/', async (req: AuthRequest, res) => {
+router.post('/', aiLimiter, async (req: AuthRequest, res) => {
   try {
     const { title, content } = req.body;
     const userId = req.user?.userId;
@@ -162,6 +177,7 @@ router.post('/', async (req: AuthRequest, res) => {
       const flashcardsToInsert = flashcardData.map((fc) => ({
         id: createId(),  // Generate ID for each flashcard
         documentId: document.id,
+        userId,
         question: fc.question,
         answer: fc.answer,
       }));
@@ -182,7 +198,7 @@ router.post('/', async (req: AuthRequest, res) => {
     storeDocumentVector(document.id, userId, content, title)
       .catch((error) => console.error('Vector storage error:', error));
 
-    res.status(201).json(document);
+    res.status(201).json({ document });
   } catch (error) {
     console.error('Error creating document:', error);
     res.status(500).json({ error: 'Failed to create document with AI processing' });
@@ -190,13 +206,13 @@ router.post('/', async (req: AuthRequest, res) => {
 });
 
 // Update a document
-router.put('/:id', async (req: AuthRequest, res) => {
+router.put('/:id', aiLimiter, async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const { title, content } = req.body;
     const userId = req.user?.userId;
 
-    console.log(`📥 PUT /api/documents/${id} - Body:`, { title, content: content?.substring(0, 50) + '...' });
+    console.log(`📥 PUT /api/documents/${id}`);
 
     // Check if document exists and belongs to user
     const { data: existingDocument, error: checkError } = await supabase
@@ -242,28 +258,30 @@ router.put('/:id', async (req: AuthRequest, res) => {
     if (contentChanged) {
       try {
         console.log('🤖 Regenerating AI flashcards for updated content...');
-        
-        // Delete old flashcards
-        await supabase
-          .from('flashcards')
-          .delete()
-          .eq('documentId', id);
 
-        // Generate new flashcards
+        // Generate first: if generation fails the existing cards stay intact.
         const flashcardData = await generateFlashcards(content);
-        
+
         if (flashcardData && flashcardData.length > 0) {
           const flashcardsToInsert = flashcardData.map((fc: { question: string; answer: string }) => ({
             id: createId(),
             documentId: id,
+            userId,
             question: fc.question,
             answer: fc.answer,
             createdAt: new Date().toISOString(),
           }));
 
-          await supabase
+          const { error: deleteError } = await supabase
+            .from('flashcards')
+            .delete()
+            .eq('documentId', id);
+          if (deleteError) throw deleteError;
+
+          const { error: insertError } = await supabase
             .from('flashcards')
             .insert(flashcardsToInsert);
+          if (insertError) throw insertError;
         }
       } catch (aiError: any) {
         console.error('Flashcard generation failed:', aiError.message);
@@ -298,7 +316,7 @@ router.put('/:id', async (req: AuthRequest, res) => {
 // Delete a document
 router.delete('/:id', async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const userId = req.user?.userId;
 
     // Check if document exists and belongs to user

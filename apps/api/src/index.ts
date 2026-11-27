@@ -22,7 +22,8 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import dotenv from 'dotenv';
+// Must be imported first: loads .env before any module reads process.env.
+import './lib/env';
 import { createServer } from 'http';
 import passport from './lib/passport';
 import authRoutes from './routes/auth';
@@ -30,7 +31,6 @@ import documentRoutes from './routes/documents';
 import documentStreamRoutes from './routes/documents-stream';
 import flashcardRoutes from './routes/flashcards';
 import reviewRoutes from './routes/reviews';
-import testAIRoutes from './routes/test-ai';
 import aiProviderRoutes from './routes/ai-providers';
 import analyticsRoutes from './routes/analytics';
 import sharingRoutes from './routes/sharing';
@@ -38,13 +38,18 @@ import googleAuthRoutes from './routes/google-auth';
 import studyRoomsRoutes from './routes/study-rooms';
 import { prisma } from './lib/prisma';
 import { initializeSocketIO } from './lib/socket';
-
-// Load environment variables from .env file
-dotenv.config();
+import { getAllowedOrigins } from './lib/origins';
 
 // Initialize Express application
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// Deployment platforms terminate TLS at a trusted proxy. Trust one hop so the
+// rate limiter sees the client IP rather than the proxy IP. Never enable this
+// when the API is exposed directly to untrusted clients.
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1);
+}
 
 // ============================================================================
 // MIDDLEWARE CONFIGURATION
@@ -54,67 +59,31 @@ const PORT = process.env.PORT || 3001;
  * Helmet - Security middleware
  * Adds various HTTP headers to protect against common vulnerabilities
  */
-app.use(helmet());
+app.use(helmet({
+  referrerPolicy: { policy: 'no-referrer' },
+}));
 
 /**
- * CORS (Cross-Origin Resource Sharing) Configuration
- * Allows the frontend (Next.js) and mobile app (React Native) to communicate with the API
- * 
- * Supported origins:
- * - Local development servers (localhost:3000, 3001, 3002)
- * - Expo development servers (localhost:19000, 8081)
- * - LAN development (192.168.x.x for mobile testing)
- * - Production Vercel deployments
- * - Expo published apps
+ * CORS configuration. Browser requests carrying an Origin header are limited
+ * to explicitly configured origins. Requests without Origin (native mobile
+ * clients, server-to-server calls and health probes) are authenticated by
+ * their bearer token where required.
  */
-const allowedOrigins = [
-  'http://localhost:3000',           // Next.js dev
-  'http://localhost:3001',           // API dev
-  'http://localhost:19000',          // Expo dev server
-  'http://localhost:19006',          // Expo web
-  'http://localhost:8081',           // Metro bundler
-  'exp://localhost:19000',           // Expo dev (exp protocol)
-  /^exp:\/\/192\.168\.\d+\.\d+:19000$/,  // Expo LAN (exp protocol)
-  /^http:\/\/192\.168\.\d+\.\d+:19000$/,  // Expo LAN (http)
-  /^http:\/\/192\.168\.\d+\.\d+:8081$/,   // Metro bundler LAN
-  /^https:\/\/.*\.vercel\.app$/,    // All Vercel deployments
-  /^https:\/\/mindpal.*\.vercel\.app$/, // MindPal Vercel apps
-  /^exp:\/\/.*\.expo\.dev$/,        // Expo development
-  /^https:\/\/.*\.expo\.dev$/,      // Expo development (https)
-];
+const allowedOrigins = getAllowedOrigins();
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+
+  if (origin && !allowedOrigins.includes(origin)) {
+    return res.status(403).json({ error: 'Origin not allowed' });
+  }
+
+  next();
+});
 
 app.use(cors({
-  origin: function (origin, callback) {
-    /**
-     * Allow requests with no origin
-     * This is necessary for:
-     * - Mobile applications (React Native)
-     * - Development tools (Postman, curl)
-     * - Server-to-server requests
-     */
-    if (!origin) return callback(null, true);
-    
-    /**
-     * Check if the request origin matches any allowed pattern
-     * Supports both exact string matching and regex patterns
-     */
-    const isAllowed = allowedOrigins.some(allowed => {
-      if (typeof allowed === 'string') {
-        return origin === allowed;
-      } else if (allowed instanceof RegExp) {
-        return allowed.test(origin);
-      }
-      return false;
-    });
-
-    if (isAllowed) {
-      callback(null, true);
-    } else {
-      console.log('⚠️  Blocked by CORS:', origin);
-      callback(null, false); // Reject but don't throw error
-    }
-  },
-  credentials: true, // Allow cookies and authentication headers
+  origin: allowedOrigins,
+  credentials: false, // No cookie-based auth is used
 }));
 
 /**
@@ -129,12 +98,10 @@ app.use(express.json({ limit: '10mb' }));
 app.use(passport.initialize());
 
 /**
- * Request logging middleware
- * Logs all incoming requests with method, path, and truncated body
- * Useful for debugging and monitoring API usage
+ * Request logging middleware. Never log bodies: they contain credentials.
  */
 app.use((req, res, next) => {
-  console.log(`📥 ${req.method} ${req.path}`, req.body ? `- Body: ${JSON.stringify(req.body).substring(0, 100)}` : '');
+  console.log(`📥 ${req.method} ${req.path}`);
   next();
 });
 
@@ -151,7 +118,7 @@ app.use((req, res, next) => {
  * 
  * @returns {Object} status - OK or ERROR
  * @returns {string} timestamp - ISO timestamp of the check
- * @returns {string} database - Connection status (Connected/Disconnected)
+ * @returns {boolean} database - Whether the database is reachable
  */
 app.get('/api/health', async (req, res) => {
   try {
@@ -160,14 +127,15 @@ app.get('/api/health', async (req, res) => {
     res.json({
       status: 'OK',
       timestamp: new Date().toISOString(),
-      database: 'Connected',
+      database: true,
     });
   } catch (error) {
+    // Details are for server-side diagnostics only.
+    console.error('Health check failed:', error);
     res.status(500).json({
       status: 'ERROR',
       timestamp: new Date().toISOString(),
-      database: 'Disconnected',
-      error: error instanceof Error ? error.message : 'Unknown error',
+      database: false,
     });
   }
 });
@@ -181,6 +149,11 @@ app.get('/api/health', async (req, res) => {
  */
 app.get('/api/test', (req, res) => {
   res.json({ message: 'MindPal API is running!' });
+});
+
+// Alias used by the Render health check configuration.
+app.get('/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
 // ============================================================================
@@ -273,8 +246,6 @@ app.use('/api/sharing', sharingRoutes);
  * Real-time chat handled via Socket.IO (see lib/socket.ts)
  */
 app.use('/api/study-rooms', studyRoomsRoutes);
-
-app.use('/api/test-ai', testAIRoutes);
 
 // ============================================================================
 // SERVER INITIALIZATION WITH SOCKET.IO

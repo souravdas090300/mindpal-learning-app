@@ -9,9 +9,10 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { supabase } from '../lib/supabase';
 import { calculateNextReview, getDueFlashcards, getStudyStats, ReviewQuality } from '../lib/spaced-repetition';
+import { routeParam } from '../lib/params';
 
 const router = Router();
 
@@ -21,13 +22,13 @@ const router = Router();
  */
 router.get('/due', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.userId;
+    const userId = (req as AuthRequest).userId!;
 
     // Fetch all flashcards for the user
     const { data: flashcards, error } = await supabase
       .from('flashcards')
       .select('*')
-      .eq('user_id', userId);
+      .eq('userId', userId);
 
     if (error) throw error;
 
@@ -56,8 +57,8 @@ router.get('/due', authenticateToken, async (req: Request, res: Response) => {
  */
 router.post('/:flashcardId', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.userId;
-    const { flashcardId } = req.params;
+    const userId = (req as AuthRequest).userId!;
+    const flashcardId = routeParam(req.params.flashcardId);
     const { quality, timeSpent } = req.body;
 
     // Validate quality rating
@@ -70,7 +71,7 @@ router.post('/:flashcardId', authenticateToken, async (req: Request, res: Respon
       .from('flashcards')
       .select('*')
       .eq('id', flashcardId)
-      .eq('user_id', userId)
+      .eq('userId', userId)
       .single();
 
     if (fetchError || !flashcard) {
@@ -141,7 +142,7 @@ router.post('/:flashcardId', authenticateToken, async (req: Request, res: Respon
  */
 router.get('/stats', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.userId;
+    const userId = (req as AuthRequest).userId!;
 
     // Fetch user stats
     const { data: userStats, error: statsError } = await supabase
@@ -154,7 +155,7 @@ router.get('/stats', authenticateToken, async (req: Request, res: Response) => {
     const { data: flashcards, error: flashcardsError } = await supabase
       .from('flashcards')
       .select('*')
-      .eq('user_id', userId);
+      .eq('userId', userId);
 
     if (flashcardsError) throw flashcardsError;
 
@@ -195,7 +196,7 @@ router.get('/stats', authenticateToken, async (req: Request, res: Response) => {
  */
 router.get('/history', authenticateToken, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.userId;
+    const userId = (req as AuthRequest).userId!;
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
 
@@ -206,7 +207,7 @@ router.get('/history', authenticateToken, async (req: Request, res: Response) =>
         flashcards:flashcard_id (
           question,
           answer,
-          document_id
+          documentId
         )
       `)
       .eq('user_id', userId)

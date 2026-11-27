@@ -13,10 +13,12 @@
 import { Server as HTTPServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { verifyToken } from './auth';
+import { supabase } from './supabase';
+import { getAllowedOrigins } from './origins';
 
 interface UserData {
   userId: string;
-  email: string;
+  email?: string;
   name?: string;
 }
 
@@ -48,15 +50,9 @@ const activeUsers = new Map<string, Set<string>>(); // roomId -> Set of userIds
 export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: [
-        'http://localhost:3000',
-        'http://localhost:19000',
-        'http://localhost:19006',
-        /^https:\/\/.*\.vercel\.app$/,
-        /^exp:\/\/.*$/,
-      ],
+      origin: getAllowedOrigins(),
       methods: ['GET', 'POST'],
-      credentials: true,
+      credentials: false, // No cookie-based auth is used
     },
   });
 
@@ -80,12 +76,37 @@ export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
   // Connection handler
   io.on('connection', (socket: Socket) => {
     const user = socket.data.user as UserData;
-    console.log(`✅ User connected: ${user.email} (${socket.id})`);
+    console.log(`✅ User connected: ${user.userId} (${socket.id})`);
 
     /**
      * Join a study room
      */
-    socket.on('join-room', (roomId: string) => {
+    socket.on('join-room', async (roomId: string) => {
+      try {
+        // Private rooms are only joinable by their creator or a participant.
+        const { data: room } = await supabase
+          .from('study_rooms')
+          .select('creator_id, is_public')
+          .eq('id', roomId)
+          .single();
+
+        const { data: participant } = await supabase
+          .from('room_participants')
+          .select('user_id')
+          .eq('room_id', roomId)
+          .eq('user_id', user.userId)
+          .maybeSingle();
+
+        if (!room || (!room.is_public && room.creator_id !== user.userId && !participant)) {
+          socket.emit('error', { message: 'You are not allowed to join this room' });
+          return;
+        }
+      } catch (error) {
+        console.error('Room authorization failed:', error);
+        socket.emit('error', { message: 'Could not verify room access' });
+        return;
+      }
+
       socket.join(roomId);
 
       // Track active user
@@ -109,7 +130,7 @@ export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
         count: activeUsersList.length,
       });
 
-      console.log(`📥 User ${user.email} joined room: ${roomId}`);
+      console.log(`📥 User ${user.userId} joined room: ${roomId}`);
     });
 
     /**
@@ -128,13 +149,17 @@ export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
         timestamp: new Date().toISOString(),
       });
 
-      console.log(`📤 User ${user.email} left room: ${roomId}`);
+      console.log(`📤 User ${user.userId} left room: ${roomId}`);
     });
 
     /**
      * Send a chat message
      */
     socket.on('send-message', (data: MessageData) => {
+      if (!socket.rooms.has(data.roomId)) {
+        socket.emit('error', { message: 'Join the room before sending messages' });
+        return;
+      }
       const message = {
         ...data,
         userId: user.userId,
@@ -145,13 +170,14 @@ export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
       // Broadcast to all users in the room (including sender)
       io?.to(data.roomId).emit('new-message', message);
 
-      console.log(`💬 Message in room ${data.roomId}: ${data.message}`);
+      console.log(`💬 Message sent in room ${data.roomId}`);
     });
 
     /**
      * Typing indicator
      */
     socket.on('typing', (data: TypingData) => {
+      if (!socket.rooms.has(data.roomId)) return;
       socket.to(data.roomId).emit('user-typing', {
         userId: user.userId,
         userName: user.email,
@@ -177,7 +203,7 @@ export function initializeSocketIO(httpServer: HTTPServer): SocketIOServer {
         }
       });
 
-      console.log(`❌ User disconnected: ${user.email} (${socket.id})`);
+      console.log(`❌ User disconnected: ${user.userId} (${socket.id})`);
     });
   });
 

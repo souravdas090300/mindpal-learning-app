@@ -132,7 +132,7 @@ export default function DocumentDetailScreen({ navigation, route }: Props) {
             {flashcards.length > 0 && (
               <TouchableOpacity
                 style={styles.reviewButton}
-                onPress={() => navigation.navigate('Review')}
+                onPress={() => navigation.navigate('Main', { screen: 'ReviewTab' })}
               >
                 <Text style={styles.reviewButtonText}>Review All</Text>
               </TouchableOpacity>

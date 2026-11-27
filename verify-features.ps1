@@ -32,7 +32,7 @@ $backendFiles = @(
     "apps\api\src\lib\socket.ts",
     "apps\api\src\lib\email.ts",
     "apps\api\src\routes\study-rooms.ts",
-    "apps\api\prisma\add-missing-features.sql"
+    "apps\api\prisma\COMPLETE_SCHEMA.sql"
 )
 $missingBackend = @()
 foreach ($file in $backendFiles) {
@@ -78,22 +78,13 @@ if ($missingFrontend.Count -eq 0) {
 # Check 5: Test files
 Write-Host "[5/8] Checking test files..." -ForegroundColor Yellow
 $testFiles = @(
-    "apps\api\src\__tests__\study-rooms.test.ts",
-    "apps\api\src\__tests__\password-reset.test.ts"
+    (Get-ChildItem "apps\api\src\__tests__" -Filter "*.test.ts" -ErrorAction SilentlyContinue | Measure-Object).Count,
+    (Get-ChildItem "apps\web\src\__tests__" -Filter "*.test.*" -ErrorAction SilentlyContinue | Measure-Object).Count
 )
-$missingTests = @()
-foreach ($file in $testFiles) {
-    if (-not (Test-Path $file)) {
-        $missingTests += $file
-    }
-}
-if ($missingTests.Count -eq 0) {
-    Write-Host "  ✓ All test files present" -ForegroundColor Green
+if ($testFiles[0] -gt 0 -and $testFiles[1] -gt 0) {
+    Write-Host "  ✓ Test suites present (API: $($testFiles[0]), web: $($testFiles[1]))" -ForegroundColor Green
 } else {
-    Write-Host "  ✗ Missing test files:" -ForegroundColor Red
-    foreach ($file in $missingTests) {
-        Write-Host "    - $file" -ForegroundColor Red
-    }
+    Write-Host "  ✗ Missing test suites (API: $($testFiles[0]), web: $($testFiles[1]))" -ForegroundColor Red
     $allPassed = $false
 }
 
@@ -103,9 +94,11 @@ if (Test-Path "apps\api\.env") {
     $envContent = Get-Content "apps\api\.env" -Raw
     $missingVars = @()
     
-    if ($envContent -notmatch "DEEPSEEK_API_KEY") { $missingVars += "DEEPSEEK_API_KEY" }
-    if ($envContent -notmatch "EMAIL_SERVICE") { $missingVars += "EMAIL_SERVICE" }
-    if ($envContent -notmatch "EMAIL_USER") { $missingVars += "EMAIL_USER" }
+    if ($envContent -notmatch "DATABASE_URL") { $missingVars += "DATABASE_URL" }
+    if ($envContent -notmatch "SUPABASE_URL") { $missingVars += "SUPABASE_URL" }
+    if ($envContent -notmatch "SUPABASE_SERVICE_ROLE_KEY") { $missingVars += "SUPABASE_SERVICE_ROLE_KEY" }
+    if ($envContent -notmatch "JWT_SECRET") { $missingVars += "JWT_SECRET" }
+    if ($envContent -notmatch "(GOOGLE_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY)") { $missingVars += "at least one AI provider key" }
     
     if ($missingVars.Count -eq 0) {
         Write-Host "  ✓ All required environment variables present" -ForegroundColor Green
@@ -124,7 +117,7 @@ if (Test-Path "apps\api\.env") {
 
 # Check 7: Documentation
 Write-Host "[7/8] Checking documentation..." -ForegroundColor Yellow
-if ((Test-Path "SETUP_GUIDE.md") -and (Test-Path "IMPLEMENTATION_SUMMARY.md")) {
+if ((Test-Path "README.md") -and (Test-Path "ARCHITECTURE.md") -and (Test-Path "apps\api\prisma\COMPLETE_SCHEMA.sql")) {
     Write-Host "  ✓ Documentation files present" -ForegroundColor Green
 } else {
     Write-Host "  ⚠ Some documentation files missing" -ForegroundColor Yellow
@@ -133,8 +126,8 @@ if ((Test-Path "SETUP_GUIDE.md") -and (Test-Path "IMPLEMENTATION_SUMMARY.md")) {
 # Check 8: Database migration
 Write-Host "[8/8] Checking database migration status..." -ForegroundColor Yellow
 Write-Host "  ⚠ Cannot automatically check database. Please verify manually:" -ForegroundColor Yellow
-Write-Host "    1. Run: psql -d your_database < apps\api\prisma\add-missing-features.sql" -ForegroundColor Yellow
-Write-Host "    2. Or use Supabase SQL Editor to execute the migration" -ForegroundColor Yellow
+Write-Host "    1. Run: psql -d your_database < apps\api\prisma\COMPLETE_SCHEMA.sql" -ForegroundColor Yellow
+Write-Host "    2. Or use Supabase SQL Editor to execute the canonical schema" -ForegroundColor Yellow
 
 Write-Host ""
 Write-Host "=======================================" -ForegroundColor Cyan
@@ -144,7 +137,7 @@ if ($allPassed) {
     Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Cyan
     Write-Host "1. Ensure database migration has been run" -ForegroundColor White
-    Write-Host "2. Configure environment variables (EMAIL_SERVICE, DEEPSEEK_API_KEY)" -ForegroundColor White
+    Write-Host "2. Configure environment variables (AI keys, JWT_SECRET, SMTP/GMAIL settings)" -ForegroundColor White
     Write-Host "3. Start backend: cd apps\api && npm run dev" -ForegroundColor White
     Write-Host "4. Start frontend: cd apps\web && npm run dev" -ForegroundColor White
     Write-Host "5. Run tests: cd apps\api && npm test" -ForegroundColor White
@@ -157,6 +150,6 @@ if ($allPassed) {
 Write-Host "=======================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "For detailed setup instructions, see:" -ForegroundColor Cyan
-Write-Host "  - SETUP_GUIDE.md (step-by-step setup)" -ForegroundColor White
-Write-Host "  - IMPLEMENTATION_SUMMARY.md (what was built)" -ForegroundColor White
+Write-Host "  - README.md (step-by-step setup)" -ForegroundColor White
+Write-Host "  - apps\api\prisma\COMPLETE_SCHEMA.sql (canonical database schema)" -ForegroundColor White
 Write-Host ""

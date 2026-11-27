@@ -570,32 +570,42 @@ TEXT: ${content}`,
  * Factory class to create AI provider instances
  */
 export class AIProviderFactory {
+  /** Only these provider ids and aliases may be selected by a client. */
+  private static readonly PROVIDER_ALIASES: Record<string, string> = {
+    gemini: "gemini",
+    google: "gemini",
+    openai: "openai",
+    gpt: "openai",
+    claude: "claude",
+    anthropic: "claude",
+    deepseek: "deepseek",
+  };
+
   /**
-   * Create an AI provider instance
-   * @param provider - The provider name ('gemini', 'openai', 'claude')
-   * @param model - Optional specific model name
-   * @returns An instance of the requested AI provider
+   * Create an AI provider instance.
+   *
+   * Unknown providers fall back to the default provider, and client-supplied
+   * models are only honoured when they appear in the server-side allowlist.
+   * This prevents arbitrary (potentially expensive) model strings from
+   * reaching a provider SDK.
    */
   static create(provider: string, model?: string): AIProvider {
-    switch (provider.toLowerCase()) {
-      case "gemini":
-      case "google":
-        return new GeminiProvider(model || "gemini-2.5-flash");
+    const providerId =
+      AIProviderFactory.PROVIDER_ALIASES[(provider || "").toLowerCase()] ?? "gemini";
+    const allowedModels =
+      AIProviderFactory.getAvailableProviders().find((p) => p.id === providerId)?.models ?? [];
+    const safeModel = model && allowedModels.includes(model) ? model : undefined;
 
+    switch (providerId) {
       case "openai":
-      case "gpt":
-        return new OpenAIProvider(model || "gpt-4o-mini");
-
+        return new OpenAIProvider(safeModel || "gpt-4o-mini");
       case "claude":
-      case "anthropic":
-        return new ClaudeProvider(model || "claude-3-5-sonnet-20241022");
-
+        return new ClaudeProvider(safeModel || "claude-3-5-sonnet-20241022");
       case "deepseek":
-        return new DeepSeekProvider(model || "deepseek-chat");
-
+        return new DeepSeekProvider(safeModel || "deepseek-chat");
+      case "gemini":
       default:
-        console.warn(`Unknown provider: ${provider}, using Gemini as default`);
-        return new GeminiProvider();
+        return new GeminiProvider(safeModel || "gemini-2.5-flash");
     }
   }
 
@@ -640,8 +650,3 @@ export class AIProviderFactory {
     ];
   }
 }
-
-/**
- * Default export: Gemini provider for backward compatibility
- */
-export default new GeminiProvider();

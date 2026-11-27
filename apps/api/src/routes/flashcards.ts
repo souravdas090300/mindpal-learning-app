@@ -1,7 +1,11 @@
-import { Router } from 'express';
+import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { authenticateToken, AuthRequest } from '../lib/auth';
-import { calculateNextReview } from '../lib/ai';
+import { calculateNextReview, generateFlashcards } from '../lib/ai';
+import { supabase } from '../lib/supabase';
+import { createId } from '@paralleldrive/cuid2';
+import { aiLimiter } from '../middleware/rate-limit';
+import { routeParam } from '../lib/params';
 
 const router = Router();
 
@@ -35,7 +39,7 @@ router.get('/due', async (req: AuthRequest, res) => {
 // Review a flashcard (submit quality rating)
 router.post('/:id/review', async (req: AuthRequest, res) => {
   try {
-    const { id } = req.params;
+    const id = routeParam(req.params.id);
     const { quality } = req.body; // 0-5 scale
     const userId = req.user?.userId;
 
@@ -80,10 +84,56 @@ router.post('/:id/review', async (req: AuthRequest, res) => {
   }
 });
 
-// Get flashcards for a specific document
-router.get('/document/:documentId', async (req: AuthRequest, res) => {
+// Regenerate flashcards for an existing document
+router.post('/generate/:documentId', aiLimiter, async (req: AuthRequest, res) => {
   try {
-    const { documentId } = req.params;
+    const documentId = routeParam(req.params.documentId);
+    const userId = req.user?.userId;
+
+    const { data: document } = await supabase
+      .from('documents')
+      .select('id, title, content')
+      .eq('id', documentId)
+      .eq('userId', userId)
+      .single();
+
+    if (!document) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+
+    // Generate before deleting so failures leave the existing cards intact.
+    const generated = await generateFlashcards(document.content);
+    const rows = generated.map((fc) => ({
+      id: createId(),
+      documentId,
+      userId,
+      question: fc.question,
+      answer: fc.answer,
+      createdAt: new Date().toISOString(),
+    }));
+
+    const { error: deleteError } = await supabase
+      .from('flashcards')
+      .delete()
+      .eq('documentId', documentId);
+    if (deleteError) throw deleteError;
+
+    if (rows.length > 0) {
+      const { error: insertError } = await supabase.from('flashcards').insert(rows);
+      if (insertError) throw insertError;
+    }
+
+    res.json({ flashcards: rows });
+  } catch (error) {
+    console.error('Error generating flashcards:', error);
+    res.status(500).json({ error: 'Failed to generate flashcards' });
+  }
+});
+
+// Get flashcards for a specific document
+const getDocumentFlashcards = async (req: AuthRequest, res: Response) => {
+  try {
+    const documentId = routeParam(req.params.documentId);
     const userId = req.user?.userId;
 
     // Verify document belongs to user
@@ -100,11 +150,15 @@ router.get('/document/:documentId', async (req: AuthRequest, res) => {
       orderBy: { createdAt: 'asc' },
     });
 
-    res.json(flashcards);
+    res.json({ flashcards });
   } catch (error) {
     console.error('Error fetching flashcards:', error);
     res.status(500).json({ error: 'Failed to fetch flashcards' });
   }
-});
+};
+
+router.get('/document/:documentId', getDocumentFlashcards);
+// Alias kept for older clients.
+router.get('/:documentId', getDocumentFlashcards);
 
 export default router;

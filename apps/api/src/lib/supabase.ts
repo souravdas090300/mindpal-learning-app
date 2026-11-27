@@ -1,55 +1,31 @@
 /**
- * Supabase Database Client
- * 
- * This module initializes and exports the Supabase client for database operations.
- * Supabase provides a PostgreSQL database with a REST API interface.
- * 
- * Database Tables:
- * - users: User accounts and authentication
- * - documents: User-created documents with AI summaries
- * - flashcards: Generated flashcards linked to documents
- * 
- * Features:
- * - Row Level Security (RLS) for data protection
- * - Real-time subscriptions (not currently used)
- * - Built-in authentication support
- * - REST API for all CRUD operations
- * 
- * @requires SUPABASE_URL environment variable
- * @requires SUPABASE_ANON_KEY environment variable
+ * Supabase server-side database client.
+ *
+ * Server code uses the service-role key only. The anon key is public by design
+ * and must never be used for privileged operations: Row Level Security is
+ * enabled on every app table, and the service role is expected to bypass it.
+ *
+ * @requires SUPABASE_URL
+ * @requires SUPABASE_SERVICE_ROLE_KEY
  * @see https://supabase.com/docs
  */
 
 import { createClient } from '@supabase/supabase-js';
-import dotenv from 'dotenv';
+import { getEnv } from './env';
 
-// Load environment variables from .env file
-dotenv.config();
+const supabaseUrl = getEnv('SUPABASE_URL');
+const serviceRoleKey = getEnv('SUPABASE_SERVICE_ROLE_KEY');
 
-/**
- * Supabase Configuration
- * These credentials are required to connect to the database
- */
-const supabaseUrl = process.env.SUPABASE_URL!;
-const supabaseKey = process.env.SUPABASE_ANON_KEY!;
-
-/**
- * Validate Environment Variables
- * Ensures that required Supabase credentials are present
- * Throws an error if any are missing to prevent runtime failures
- */
-if (!supabaseUrl || !supabaseKey) {
-  console.error('Missing Supabase environment variables!');
-  console.error('SUPABASE_URL:', supabaseUrl || 'NOT SET');
-  console.error('SUPABASE_ANON_KEY:', supabaseKey ? 'SET' : 'NOT SET');
-  throw new Error('Missing Supabase environment variables: SUPABASE_URL and SUPABASE_ANON_KEY are required');
+if (!supabaseUrl || !serviceRoleKey) {
+  throw new Error(
+    'Missing Supabase configuration: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required'
+  );
 }
 
-/**
- * Initialize Supabase Client
- * This client is used throughout the application for all database operations
- */
-export const supabase = createClient(supabaseUrl, supabaseKey);
+/** Client used by all server-side database operations. */
+export const supabase = createClient(supabaseUrl, serviceRoleKey, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
 
 // ============================================================================
 // TypeScript Database Types

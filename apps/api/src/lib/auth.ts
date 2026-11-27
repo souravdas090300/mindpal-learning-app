@@ -1,17 +1,23 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
+import { getJwtSecret } from './env';
 
 const SALT_ROUNDS = 10;
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-key-change-in-production';
+
+/** Server-side minimum length for all user-chosen passwords. */
+export const MIN_PASSWORD_LENGTH = 12;
 
 export interface JWTPayload {
   userId: string;
-  email: string;
+  email?: string;
 }
 
 export interface AuthRequest extends Request {
+  /** Payload-style user (used by documents, sharing, analytics routes). */
   user?: JWTPayload;
+  /** Convenience alias used by the reviews/AI routes. */
+  userId?: string;
 }
 
 // Hash a password
@@ -19,19 +25,20 @@ export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, SALT_ROUNDS);
 }
 
-// Compare password with hash
-export async function comparePassword(password: string, hash: string): Promise<boolean> {
+// Compare password with hash. OAuth users have no password.
+export async function comparePassword(password: string, hash?: string | null): Promise<boolean> {
+  if (!hash) return false;
   return bcrypt.compare(password, hash);
 }
 
 // Generate JWT token
 export function generateToken(payload: JWTPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
 }
 
 // Verify JWT token
 export function verifyToken(token: string): JWTPayload {
-  return jwt.verify(token, JWT_SECRET) as JWTPayload;
+  return jwt.verify(token, getJwtSecret()) as JWTPayload;
 }
 
 // Middleware to authenticate requests
@@ -45,9 +52,11 @@ export function authenticateToken(req: AuthRequest, res: Response, next: NextFun
 
   try {
     const decoded = verifyToken(token);
+    if (!decoded.userId) throw new Error('Invalid token payload');
     req.user = decoded;
+    req.userId = decoded.userId;
     next();
-  } catch (error) {
+  } catch {
     return res.status(403).json({ error: 'Invalid or expired token' });
   }
 }

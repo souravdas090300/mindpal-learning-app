@@ -18,7 +18,7 @@
     │  Next.js 15    │                              │  Future Deploy   │
     │  React 19      │                              │  (Expo EAS)      │
     │                │                              │                  │
-    │  FREE          │                              │  Coming Soon     │
+    │  FREE          │                              │  API wired     │
     └────────┬───────┘                              └────────┬─────────┘
              │                                               │
              │ HTTPS                                         │ HTTPS
@@ -31,7 +31,7 @@
                     │   (Render/Koyeb)     │
                     │                        │
                     │   Express + Socket.IO  │
-                    │   Node.js 20           │
+                    │   Node.js 22           │
                     │   Prisma ORM           │
                     │                        │
                     │   FREE Tier          │
@@ -85,7 +85,7 @@
 ### � Backend API - Render (FREE)
 
 **Technology:**
-- Node.js 20 + Express
+- Node.js 22 + Express
 - TypeScript
 - Prisma ORM
 - Socket.IO (WebSockets)
